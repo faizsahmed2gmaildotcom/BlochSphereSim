@@ -1,0 +1,10 @@
+[
+  {
+    "display-name": "Superposition",
+    "contents": "Hello! Testing... Superposition is kinda yummy, in the form $|0\\rangle$"
+  },
+  {
+    "display-name": "Precession and the rotating frame",
+    "contents": "Yummy $B(t) = (2 B_1 cos(\\omega_L t + \\phi), 0, B_z)$"
+  }
+]

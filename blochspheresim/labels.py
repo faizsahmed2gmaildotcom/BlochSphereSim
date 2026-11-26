@@ -17,12 +17,12 @@ class AxisLabel:
 
 
 AXIS_LABELS: tuple[AxisLabel, ...] = (
-    AxisLabel((0.0, 0.0, 1.0), "|0>", "|0>"),
-    AxisLabel((0.0, 0.0, -1.0), "|1>", "|1>"),
-    AxisLabel((1.0, 0.0, 0.0), "|+>", "(|0> + |1>)/sqrt(2)"),
-    AxisLabel((-1.0, 0.0, 0.0), "|->", "(|0> - |1>)/sqrt(2)"),
-    AxisLabel((0.0, 1.0, 0.0), "|+i>", "(|0> + i|1>)/sqrt(2)"),
-    AxisLabel((0.0, -1.0, 0.0), "|-i>", "(|0> - i|1>)/sqrt(2)"),
+    AxisLabel((0.0, 0.0, 1.0), r"$|0\rangle$", r"$|0\rangle$"),
+    AxisLabel((0.0, 0.0, -1.0), r"$|1\rangle$", r"$|1\rangle$"),
+    AxisLabel((1.0, 0.0, 0.0), r"$|+\rangle$", r"$\frac{|0\rangle+|1\rangle}{\sqrt{2}}$"),
+    AxisLabel((-1.0, 0.0, 0.0), r"$|-\rangle$", r"$\frac{|0\rangle-|1\rangle}{\sqrt{2}}$"),
+    AxisLabel((0.0, 1.0, 0.0), r"$|+i\rangle$", r"$\frac{|0\rangle+i|1\rangle}{\sqrt{2}}$"),
+    AxisLabel((0.0, -1.0, 0.0), r"$|-i\rangle$", r"$\frac{|0\rangle-i|1\rangle}{\sqrt{2}}$"),
 )
 
 

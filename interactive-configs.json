@@ -1,0 +1,73 @@
+[
+  {
+    "menu": "physics",
+    "value-name": "gamma",
+    "widget": "RangeSlider",
+    "valid-values": [0.0, 10.0],
+    "display-name": "γ",
+    "description": "Gyromagnetic ratio. Larger values make the state precess faster.",
+    "step": 0.1
+  },
+  {
+    "menu": "physics",
+    "value-name": "b_z",
+    "widget": "RangeSlider",
+    "valid-values": [0.0, 10.0],
+    "display-name": "Bz",
+    "description": "Static magnetic field along z. Sets the Larmor frequency.",
+    "step": 0.1
+  },
+  {
+    "menu": "physics",
+    "value-name": "b_1",
+    "widget": "RangeSlider",
+    "valid-values": [0.0, 5.0],
+    "display-name": "Bx",
+    "description": "RF field amplitude. Keep it well below Bz for rotating-wave accuracy.",
+    "step": 0.01
+  },
+  {
+    "menu": "physics",
+    "value-name": "rf_phase",
+    "widget": "RangeSlider",
+    "valid-values": [0.0, 3.141592653589793],
+    "display-name": "RF Phase",
+    "description": "RF drive phase in radians. $\\pi/2$ drives about the y' axis.",
+    "step": 0.01
+  },
+  {
+    "menu": "engine",
+    "value-name": "rwa",
+    "widget": "ToggleSwitch",
+    "valid-values": ["false", "true"],
+    "display-name": "RWA",
+    "description": "Rotating-wave approximation. Off uses the full RK4 model."
+  },
+  {
+    "menu": "engine",
+    "value-name": "timespeed",
+    "widget": "RangeSlider",
+    "valid-values": [0.1, 1.0],
+    "display-name": "Timespeed",
+    "description": "Simulated seconds per real second. Lower values slow the motion.",
+    "step": 0.01
+  },
+  {
+    "menu": "controls",
+    "value-name": "pan_sensitivity",
+    "widget": "RangeSlider",
+    "valid-values": [0.001, 0.01],
+    "display-name": "Pan Sensitivity",
+    "description": "Orbit radians per pixel of middle-drag.",
+    "step": 0.0001
+  },
+  {
+    "menu": "controls",
+    "value-name": "scroll_sensitivity",
+    "widget": "RangeSlider",
+    "valid-values": [0.01, 0.1],
+    "display-name": "Scroll Sensitivity",
+    "description": "Logarithmic camera distance change per wheel notch.",
+    "step": 0.001
+  }
+]

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from pathlib import Path
-import sys
 from typing import Any
 
 import yaml
@@ -23,7 +22,7 @@ class ConfigError(ValueError):
     """Raised when a configuration file is malformed or physically invalid."""
 
 
-@dataclass(frozen=True)
+@dataclass
 class BlochVisuals:
     """Numeric knobs for the sphere, labels, timing, and frame rate."""
 
@@ -33,14 +32,13 @@ class BlochVisuals:
     longitude_opacity: float = 0.55
     label_offset: float = 0.05
     font_size: int = 20
-    timespeed: float = 1.0
     max_frame_rate: int = 60
     trail_solid_duration: float = 0.5
     trail_fading_duration: float = 1.5
     trail_sample_interval: float = 0.016667
 
 
-@dataclass(frozen=True)
+@dataclass
 class Controls:
     """Camera sensitivities and distance limits."""
 
@@ -51,7 +49,7 @@ class Controls:
     max_distance: float = 10.0
 
 
-@dataclass(frozen=True)
+@dataclass
 class Physics:
     """Magnetic field and integration settings."""
 
@@ -59,25 +57,52 @@ class Physics:
     b_z: float = 3.0
     b_1: float = 0.3
     rf_phase: float = 0.0
-    rwa: bool = True
     integration_steps_per_period: int = 512
 
 
-@dataclass(frozen=True)
+@dataclass
+class Engine:
+    """Simulation-engine settings exposed through the UI."""
+
+    rwa: bool = True
+    timespeed: float = 1.0
+
+
+@dataclass
+class Tutorials:
+    """Hidden geometry settings for the tutorial overlay boxes."""
+
+    width: int = 720
+    max_height: int = 560
+    center_x: float = 0.5
+    center_y: float = 0.5
+
+
+@dataclass
 class Config:
     """Complete validated configuration."""
 
-    bloch_visuals: BlochVisuals = BlochVisuals()
-    controls: Controls = Controls()
-    physics: Physics = Physics()
+    bloch_visuals: BlochVisuals = field(default_factory=BlochVisuals)
+    controls: Controls = field(default_factory=Controls)
+    physics: Physics = field(default_factory=Physics)
+    engine: Engine = field(default_factory=Engine)
+    tutorials: Tutorials = field(default_factory=Tutorials)
 
 
 def buildConfig(raw: dict[str, Any]) -> Config:
-    """Validate a raw YAML mapping into frozen configuration dataclasses."""
+    """Validate a raw YAML mapping into configuration dataclasses."""
     visuals = _buildVisuals(_readSection(raw, "bloch_visuals"))
     controls = _buildControls(_readSection(raw, "controls"))
     physics = _buildPhysics(_readSection(raw, "physics"))
-    return Config(bloch_visuals=visuals, controls=controls, physics=physics)
+    engine = _buildEngine(_readSection(raw, "engine"))
+    tutorials = _buildTutorials(_readSection(raw, "tutorials"))
+    return Config(
+        bloch_visuals=visuals,
+        controls=controls,
+        physics=physics,
+        engine=engine,
+        tutorials=tutorials,
+    )
 
 
 def loadConfig(path: Path = DEFAULT_CONFIG_PATH) -> Config:
@@ -100,20 +125,22 @@ def loadConfig(path: Path = DEFAULT_CONFIG_PATH) -> Config:
     return buildConfig(raw)
 
 
-def collectPhysicsWarnings(physics: Physics) -> list[str]:
+def collectPhysicsWarnings(config: Config) -> list[str]:
     """Return human-readable warnings about questionable field or step settings."""
     warnings: list[str] = []
+    physics = config.physics
+    engine = config.engine
 
-    if physics.rwa and physics.b_z == 0.0:
+    if engine.rwa and physics.b_z == 0.0:
         warnings.append(
-            "physics.rwa is on with b_z = 0; using the exact static-field rotation instead"
+            "engine.rwa is on with b_z = 0; using the exact static-field rotation instead"
         )
-    elif physics.rwa and abs(physics.b_1) > 0.25 * abs(physics.b_z):
+    elif engine.rwa and abs(physics.b_1) > 0.25 * abs(physics.b_z):
         warnings.append(
-            "physics.b_1 exceeds 0.25 * |b_z|; rotating-wave accuracy is degraded"
+            "physics.b_1 exceeds 0.25 * |physics.b_z|; rotating-wave accuracy is degraded"
         )
 
-    if not physics.rwa:
+    if not engine.rwa:
         step_rate = _estimateStepRate(physics)
         if step_rate > MAX_ESTIMATED_STEP_RATE:
             warnings.append(
@@ -142,42 +169,6 @@ def computeTrailCapacity(visuals: BlochVisuals) -> int:
     return min(MAX_TRAIL_POINTS, math.ceil(total / visuals.trail_sample_interval) + 2)
 
 
-class ConfigWatcher:
-    """Reload a config file when its modification time changes."""
-
-    def __init__(self, path: Path = DEFAULT_CONFIG_PATH, poll_interval: float = 0.5) -> None:
-        """Store the path and remember the mtime of the currently loaded file."""
-        self._path = Path(path)
-        self._poll_interval = poll_interval
-        self._last_mtime = self._readMtime()
-        self._elapsed = 0.0
-
-    def poll(self, dt_real: float) -> Config | None:
-        """Return a reloaded Config at most every poll interval, or None if unchanged."""
-        self._elapsed += dt_real
-        if self._elapsed < self._poll_interval:
-            return None
-        self._elapsed = 0.0
-
-        mtime = self._readMtime()
-        if mtime is None or mtime == self._last_mtime:
-            return None
-        self._last_mtime = mtime
-
-        try:
-            return loadConfig(self._path)
-        except ConfigError as error:
-            print(f"config reload failed: {error}", file=sys.stderr)
-            return None
-
-    def _readMtime(self) -> int | None:
-        """Return the file's nanosecond mtime, or None when it cannot be read."""
-        try:
-            return self._path.stat().st_mtime_ns
-        except OSError:
-            return None
-
-
 def _buildVisuals(section: dict[str, Any]) -> BlochVisuals:
     """Validate and snap the `bloch_visuals` section."""
     defaults = BlochVisuals()
@@ -199,7 +190,6 @@ def _buildVisuals(section: dict[str, Any]) -> BlochVisuals:
         longitude_opacity=_clamp(_readFloat(section, "longitude_opacity", defaults.longitude_opacity), 0.0, 1.0),
         label_offset=max(0.0, _readFloat(section, "label_offset", defaults.label_offset)),
         font_size=max(MIN_FONT_SIZE, _readInt(section, "font_size", defaults.font_size)),
-        timespeed=_clamp(_readFloat(section, "timespeed", defaults.timespeed), 0.0, 1.0),
         max_frame_rate=max(1, _readInt(section, "max_frame_rate", defaults.max_frame_rate)),
         trail_solid_duration=solid,
         trail_fading_duration=fading,
@@ -249,11 +239,30 @@ def _buildPhysics(section: dict[str, Any]) -> Physics:
         b_z=_readFloat(section, "b_z", defaults.b_z),
         b_1=_readFloat(section, "b_1", defaults.b_1),
         rf_phase=_readFloat(section, "rf_phase", defaults.rf_phase),
-        rwa=_readBool(section, "rwa", defaults.rwa),
         integration_steps_per_period=max(
             MIN_INTEGRATION_STEPS,
             _readInt(section, "integration_steps_per_period", defaults.integration_steps_per_period),
         ),
+    )
+
+
+def _buildEngine(section: dict[str, Any]) -> Engine:
+    """Validate the `engine` section."""
+    defaults = Engine()
+    return Engine(
+        rwa=_readBool(section, "rwa", defaults.rwa),
+        timespeed=_clamp(_readFloat(section, "timespeed", defaults.timespeed), 0.0, 1.0),
+    )
+
+
+def _buildTutorials(section: dict[str, Any]) -> Tutorials:
+    """Validate the hidden tutorial geometry section."""
+    defaults = Tutorials()
+    return Tutorials(
+        width=max(1, _readInt(section, "width", defaults.width)),
+        max_height=max(1, _readInt(section, "max_height", defaults.max_height)),
+        center_x=_clamp(_readFloat(section, "center_x", defaults.center_x), 0.0, 1.0),
+        center_y=_clamp(_readFloat(section, "center_y", defaults.center_y), 0.0, 1.0),
     )
 
 

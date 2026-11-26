@@ -1,0 +1,642 @@
+"""Corner menus and the manager that owns the whole UI overlay."""
+
+from __future__ import annotations
+
+from functools import partial
+from typing import Any, Callable
+
+import pygame
+import pygame_menu
+from pygame_menu.locals import ORIENTATION_VERTICAL
+
+from .config_store import ConfigStore
+from .config_widget import ConfigWidget, InlineEditor
+from .draw import drawArrow
+from .hit import HitMap, scrollPercentFromThumb, scrollbarThumb
+from .specs import ConfigWidgetSpec, TutorialSpec, UIMenuSpec
+from .text import formatSig, plainWidth, tooltipSurface, uiFont
+from .theme import (
+    UI_ACCENT,
+    UI_BACKGROUND,
+    UI_BORDER,
+    UI_COLLAPSE_TICKS,
+    UI_FONT_SIZE,
+    UI_HEADER_BACKGROUND,
+    UI_HEADER_FONT_SIZE,
+    UI_HEADER_HEIGHT,
+    UI_MARGIN,
+    UI_MIN_WIDTH,
+    UI_MUTED_TEXT,
+    UI_PADDING,
+    UI_SCROLLBAR_MIN_THUMB,
+    UI_SCROLLBAR_THUMB,
+    UI_SCROLLBAR_TRACK,
+    UI_SCROLLBAR_WIDTH,
+    UI_TEXT,
+    UI_TOOLTIP_DELAY_TICKS,
+    UI_TOOLTIP_MAX_WIDTH,
+    UI_TOOLTIP_OFFSET,
+    UI_WHEEL_STEP,
+)
+from .tutorial import Tutorial
+
+
+class UIMenu:
+    """One collapsible corner menu with a custom header and scrollbar."""
+
+    def __init__(
+        self,
+        spec: UIMenuSpec,
+        store: ConfigStore,
+        widget_specs: list[ConfigWidgetSpec],
+        tutorials: list[tuple[TutorialSpec, Callable[[], None]]] | None = None,
+    ) -> None:
+        """Build the pygame-menu body and bind its widgets."""
+        self.spec = spec
+        self.anchor = spec.anchor
+        self.max_height = spec.max_height
+        self.layer = 0
+        self._store = store
+        self.collapsed = True
+        self.progress = 0.0
+        self.target = 0.0
+        self.ui_tools: list[ConfigWidget] = []
+        self.header_rect = pygame.Rect(0, 0, 0, 0)
+        self.body_rect = pygame.Rect(0, 0, 0, 0)
+        self.body_full_height = UI_HEADER_HEIGHT
+        self._dragging = False
+        self._grab_offset = 0
+        self._window_size = (1, 1)
+
+        self.width = self._computeWidth(store, widget_specs, tutorials)
+        self.menu = self._buildMenu(store, widget_specs, tutorials or [])
+
+    def toggle(self) -> None:
+        """Toggle the collapsed state and animate it."""
+        self.target = 0.0 if self.target > 0.5 else 1.0
+        self.collapsed = self.target <= 0.0
+        if self.collapsed:
+            scrollarea = self.menu.get_scrollarea()
+            scrollarea.scroll_to(ORIENTATION_VERTICAL, 0.0)
+
+    def updateTick(self) -> None:
+        """Advance the collapse animation by one UI tick."""
+        step = 1.0 / UI_COLLAPSE_TICKS
+        if self.progress < self.target:
+            self.progress = min(self.target, self.progress + step)
+        elif self.progress > self.target:
+            self.progress = max(self.target, self.progress - step)
+        self.collapsed = self.target <= 0.0
+
+    def applyToMenu(self, store: ConfigStore) -> None:
+        """Sync every bound widget from the config store."""
+        for tool in self.ui_tools:
+            tool.syncFromStore(store)
+
+    def layout(self, window_size: tuple[int, int]) -> None:
+        """Position the header, animated body, and pygame-menu surface."""
+        self._window_size = window_size
+        width = self.width
+        left = UI_MARGIN
+        if "right" in self.anchor:
+            left = window_size[0] - UI_MARGIN - width
+
+        body_height = int(round(self.body_full_height * self.progress))
+        if self.anchor.startswith("top"):
+            header = pygame.Rect(left, UI_MARGIN, width, UI_HEADER_HEIGHT)
+            self.body_rect = pygame.Rect(left, header.bottom, width, body_height)
+            menu_top = header.bottom
+        else:
+            header = pygame.Rect(left, window_size[1] - UI_MARGIN - UI_HEADER_HEIGHT, width, UI_HEADER_HEIGHT)
+            self.body_rect = pygame.Rect(left, header.top - body_height, width, body_height)
+            menu_top = header.top - self.body_full_height
+
+        self.header_rect = header
+        self.menu.set_absolute_position(left, menu_top)
+
+    def draw(self, surface: pygame.Surface) -> None:
+        """Draw the custom header, clipped menu body, and scrollbar."""
+        pygame.draw.rect(surface, UI_HEADER_BACKGROUND, self.header_rect, border_radius=6)
+        pygame.draw.rect(surface, UI_BORDER, self.header_rect, width=1, border_radius=6)
+
+        title = uiFont(UI_HEADER_FONT_SIZE).render(self.spec.display_name, True, UI_TEXT)
+        surface.blit(
+            title,
+            (
+                self.header_rect.x + UI_PADDING,
+                self.header_rect.centery - title.get_height() // 2,
+            ),
+        )
+        arrow_center = (self.header_rect.right - UI_PADDING - 6, self.header_rect.centery)
+        drawArrow(surface, arrow_center, 90.0 * self.progress, UI_MUTED_TEXT)
+
+        if self.body_rect.height > 0:
+            previous_clip = surface.get_clip()
+            surface.set_clip(self.body_rect)
+            pygame.draw.rect(surface, UI_BACKGROUND, self.body_rect)
+            self.menu.draw(surface)
+            surface.set_clip(previous_clip)
+
+            if self.hasScrollbar():
+                track = self.scrollTrack()
+                pygame.draw.rect(surface, UI_SCROLLBAR_TRACK, track, border_radius=4)
+                pygame.draw.rect(surface, UI_SCROLLBAR_THUMB, self.scrollThumb(), border_radius=4)
+
+            pygame.draw.rect(surface, UI_BORDER, self.body_rect, width=1, border_radius=6)
+
+    def hasScrollbar(self) -> bool:
+        """Return whether the menu content overflows the visible body."""
+        scrollarea = self.menu.get_scrollarea()
+        return scrollarea.get_hidden_height() > 0 and self.progress > 0.0
+
+    def scrollTrack(self) -> pygame.Rect:
+        """Return the custom scrollbar track rectangle."""
+        return pygame.Rect(
+            self.body_rect.right - UI_SCROLLBAR_WIDTH - 2,
+            self.body_rect.y + 2,
+            UI_SCROLLBAR_WIDTH,
+            max(1, self.body_rect.height - 4),
+        )
+
+    def scrollThumb(self) -> pygame.Rect:
+        """Return the custom scrollbar thumb rectangle."""
+        scrollarea = self.menu.get_scrollarea()
+        world = max(1, scrollarea.get_world_rect().height)
+        view = max(1, scrollarea.get_view_rect().height)
+        percent = scrollarea.get_scroll_value_percentage(ORIENTATION_VERTICAL)
+        if percent < 0.0:
+            percent = 0.0
+        return scrollbarThumb(self.scrollTrack(), world, view, percent, UI_SCROLLBAR_MIN_THUMB)
+
+    def beginScrollDrag(self, position: tuple[int, int]) -> bool:
+        """Start dragging the scrollbar thumb when the pointer is on it."""
+        thumb = self.scrollThumb()
+        if not (self.hasScrollbar() and thumb.collidepoint(position)):
+            return False
+        self._dragging = True
+        self._grab_offset = position[1] - thumb.y
+        return True
+
+    def updateScrollDrag(self, position: tuple[int, int]) -> bool:
+        """Scroll the pygame-menu body from a thumb drag."""
+        if not self._dragging:
+            return False
+        track = self.scrollTrack()
+        percent = scrollPercentFromThumb(track, self.scrollThumb(), position[1], self._grab_offset)
+        self.menu.get_scrollarea().scroll_to(ORIENTATION_VERTICAL, percent)
+        return True
+
+    def endScrollDrag(self) -> None:
+        """End a thumb drag."""
+        self._dragging = False
+
+    def widgetAt(self, position: tuple[int, int]) -> ConfigWidget | None:
+        """Return the first bound widget containing a point."""
+        if self.body_rect.collidepoint(position):
+            for tool in self.ui_tools:
+                if tool.contains(position):
+                    return tool
+        return None
+
+    def _computeWidth(
+        self,
+        store: ConfigStore,
+        widget_specs: list[ConfigWidgetSpec],
+        tutorials: list[tuple[TutorialSpec, Callable[[], None]]] | None,
+    ) -> int:
+        """Compute a stable menu width from its display names."""
+        widths = [plainWidth(self.spec.display_name, UI_HEADER_FONT_SIZE) + 96]
+        for spec in widget_specs:
+            widths.append(plainWidth(spec.display_name, UI_FONT_SIZE) + 260)
+        for spec, _callback in tutorials or []:
+            widths.append(plainWidth(spec.display_name, UI_FONT_SIZE) + 80)
+        return max(UI_MIN_WIDTH, max(widths))
+
+    def _buildMenu(
+        self,
+        store: ConfigStore,
+        widget_specs: list[ConfigWidgetSpec],
+        tutorials: list[tuple[TutorialSpec, Callable[[], None]]],
+    ) -> pygame_menu.Menu:
+        """Create and populate the pygame-menu body."""
+        theme = pygame_menu.themes.THEME_DARK.copy()
+        theme.title = False
+        theme.title_updates_pygame_display = False
+        theme.background_color = UI_BACKGROUND
+        theme.widget_font = uiFont(UI_FONT_SIZE)
+        theme.title_font = uiFont(UI_HEADER_FONT_SIZE)
+        theme.widget_font_size = UI_FONT_SIZE
+        theme.title_font_size = UI_HEADER_FONT_SIZE
+        theme.widget_font_color = UI_TEXT
+        theme.selection_color = UI_ACCENT
+        theme.scrollbar_color = UI_SCROLLBAR_TRACK
+        theme.scrollbar_slider_color = UI_SCROLLBAR_TRACK
+        theme.scrollbar_slider_hover_color = UI_SCROLLBAR_TRACK
+        theme.scrollbar_thick = UI_SCROLLBAR_WIDTH
+
+        menu = pygame_menu.Menu(
+            "",
+            self.width,
+            self.max_height,
+            theme=theme,
+            center_content=True,
+            overflow=(False, False),
+            position=(0, 0, False),
+            keyboard_enabled=False,
+            joystick_enabled=False,
+            mouse_motion_selection=False,
+            touchscreen=False,
+        )
+
+        for spec in widget_specs:
+            self.ui_tools.append(self._addConfigWidget(menu, spec, store))
+
+        for spec, callback in tutorials:
+            menu.add.button(spec.display_name, callback)
+
+        content_height = menu.get_height(widget=True) + 2 * UI_PADDING
+        self.body_full_height = max(UI_HEADER_HEIGHT, min(self.max_height, content_height))
+        menu.resize(self.width, self.body_full_height)
+        return menu
+
+    def _addConfigWidget(
+        self,
+        menu: pygame_menu.Menu,
+        spec: ConfigWidgetSpec,
+        store: ConfigStore,
+    ) -> ConfigWidget:
+        """Create one slider or toggle and wrap it in a ConfigWidget."""
+        value = store.get(spec.config_id)
+        title_width = plainWidth(spec.display_name, UI_FONT_SIZE)
+        if spec.widget == "ToggleSwitch":
+            widget = menu.add.toggle_switch(
+                spec.display_name,
+                1 if bool(value) else 0,
+                state_values=(False, True),
+                state_text=("", ""),
+                onchange=partial(self._onWidgetChange, spec.config_id),
+                width=max(80, self.width - 2 * UI_PADDING - title_width - 110),
+            )
+        else:
+            lower = float(spec.valid_values[0])
+            upper = float(spec.valid_values[-1])
+            step = spec.step if spec.step is not None else (upper - lower) / 100.0
+            current = max(lower, min(upper, float(value)))
+            title = f"{spec.display_name}  {formatSig(current)}"
+            widget = menu.add.range_slider(
+                title,
+                current,
+                (lower, upper),
+                increment=step,
+                value_format=formatSig,
+                range_text_value_enabled=False,
+                slider_text_value_enabled=False,
+                range_margin=(10, 0),
+                onchange=partial(self._onWidgetChange, spec.config_id),
+                width=max(100, self.width - 2 * UI_PADDING - title_width - 90),
+            )
+        tool = ConfigWidget(spec, widget)
+        tool.refreshTitle(value)
+        return tool
+
+    def _onWidgetChange(self, config_id: str, value: Any) -> None:
+        """Write a widget change into the shared config store."""
+        self._store.set(config_id, value)
+        for tool in self.ui_tools:
+            if tool.config_id == config_id:
+                tool.refreshTitle(self._store.get(config_id))
+                break
+
+
+class UIManager:
+    """Own the four menus, tutorials, inline editor, tooltip, and hit map."""
+
+    def __init__(self, store: ConfigStore, window_size: tuple[int, int]) -> None:
+        """Create the UI overlay and build its surface."""
+        from .specs import loadInteractiveConfigs, loadTutorials, UI_MENUS
+
+        self.store = store
+        self.window_size = window_size
+        self.surface = pygame.Surface(window_size, pygame.SRCALPHA)
+        self._dirty = True
+        self._accumulator = 0.0
+        self._pending_events: list[pygame.event.Event] = []
+        self._pointer = (0, 0)
+        self._mouse_down = False
+        self._hover_widget: ConfigWidget | None = None
+        self._hover_ticks = 0
+        self._tooltip_text = ""
+        self.hit_map = HitMap()
+        self.editor = InlineEditor()
+
+        widget_specs = loadInteractiveConfigs(store)
+        tutorial_specs = loadTutorials()
+        self.tutorials = [Tutorial(spec) for spec in tutorial_specs]
+        self.active_tutorial: Tutorial | None = None
+
+        self.menus: list[UIMenu] = []
+        tutorial_actions = [
+            (spec, partial(self.openTutorial, index))
+            for index, spec in enumerate(tutorial_specs)
+        ]
+        for menu_spec in UI_MENUS:
+            specs = [spec for spec in widget_specs if spec.menu == menu_spec.name]
+            actions = tutorial_actions if menu_spec.name == "tutorials" else []
+            menu = UIMenu(menu_spec, store, specs, actions)
+            self.menus.append(menu)
+
+        self._layout()
+        self._updateTick()
+
+    def openTutorial(self, index: int) -> None:
+        """Open one tutorial, closing any other."""
+        if not (0 <= index < len(self.tutorials)):
+            return
+        tutorial = self.tutorials[index]
+        if tutorial is self.active_tutorial and tutorial.target > 0.5:
+            tutorial.close()
+            return
+        if self.active_tutorial is not None and self.active_tutorial is not tutorial:
+            self.active_tutorial.close()
+        self.active_tutorial = tutorial
+        tutorial.open()
+
+    def closeTutorial(self) -> bool:
+        """Close the active tutorial and return whether one was open."""
+        if self.active_tutorial is None or not self.active_tutorial.active:
+            return False
+        self.active_tutorial.close()
+        return True
+
+    def consumeDirty(self) -> bool:
+        """Return whether the surface needs uploading, clearing the flag."""
+        dirty = self._dirty
+        self._dirty = False
+        return dirty
+
+    def resize(self, size: tuple[int, int]) -> None:
+        """Resize the UI surface and relayout the menus."""
+        self.window_size = size
+        self.surface = pygame.Surface(size, pygame.SRCALPHA)
+        self._layout()
+        self._updateTick()
+
+    def processEvents(self, events: list[pygame.event.Event]) -> list[pygame.event.Event]:
+        """Consume UI events and return the events left for the simulation."""
+        remaining: list[pygame.event.Event] = []
+        for event in events:
+            if event.type in (pygame.QUIT, pygame.VIDEORESIZE, pygame.WINDOWRESIZED, pygame.WINDOWCLOSE):
+                remaining.append(event)
+                continue
+
+            if self.editor.active:
+                self.editor.handleEvent(event, self.store)
+                if not self.editor.active:
+                    self._dirty = True
+                continue
+
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                if self.closeTutorial():
+                    self._dirty = True
+                    continue
+                remaining.append(event)
+                continue
+
+            if event.type == pygame.MOUSEMOTION:
+                self._pointer = event.pos
+                self._resetTooltip()
+                self._pending_events.append(event)
+                if self._updateScrollDrags(event.pos) or self.hit_map.anyAt(event.pos):
+                    continue
+                remaining.append(event)
+                continue
+
+            if event.type == pygame.MOUSEBUTTONUP:
+                self._pointer = event.pos
+                self._mouse_down = False
+                self._endScrollDrags()
+                self._resetTooltip()
+                self._pending_events.append(event)
+                if self.hit_map.anyAt(event.pos):
+                    continue
+                remaining.append(event)
+                continue
+
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                self._pointer = event.pos
+                self._mouse_down = True
+                self._resetTooltip()
+                if event.button == 1 and self._handleValueClick(event.pos):
+                    continue
+                if event.button == 1 and self._handleHeaderClick(event.pos):
+                    continue
+                if event.button == 1 and self._beginScrollDrag(event.pos):
+                    continue
+                if self.hit_map.anyAt(event.pos):
+                    self._pending_events.append(event)
+                    continue
+                remaining.append(event)
+                continue
+
+            if event.type == pygame.MOUSEWHEEL:
+                self._resetTooltip()
+                if self._handleTutorialWheel(event):
+                    continue
+                if self.hit_map.anyAt(self._pointer):
+                    self._pending_events.append(event)
+                    continue
+                remaining.append(event)
+                continue
+
+            if event.type == pygame.KEYDOWN:
+                self._resetTooltip()
+                if self.hit_map.anyAt(self._pointer):
+                    continue
+                remaining.append(event)
+                continue
+
+            remaining.append(event)
+
+        return remaining
+
+    def tick(self, dt_real: float) -> None:
+        """Advance the UI at its half-frame-rate cadence."""
+        fps = max(1, self.store.config.bloch_visuals.max_frame_rate)
+        interval = 1.0 / max(1, fps // 2)
+        self._accumulator += dt_real
+        if self._accumulator < interval:
+            return
+        self._accumulator %= interval
+        self._updateTick()
+
+    def drawTooltip(self, surface: pygame.Surface) -> None:
+        """Draw the tooltip above every other UI layer."""
+        if not self._tooltip_text:
+            return
+        panel = tooltipSurface(self._tooltip_text, UI_TOOLTIP_MAX_WIDTH, UI_FONT_SIZE)
+        width, height = surface.get_size()
+        x = min(max(0, self._pointer[0] + UI_TOOLTIP_OFFSET), max(0, width - panel.get_width()))
+        y = min(max(0, self._pointer[1] + UI_TOOLTIP_OFFSET), max(0, height - panel.get_height()))
+        surface.blit(panel, (x, y))
+
+    def _updateTick(self) -> None:
+        """Flush buffered events, animate, rebuild hit regions, and redraw."""
+        events = self._pending_events
+        self._pending_events = []
+
+        for menu in self.menus:
+            menu.updateTick()
+            if menu.progress > 0.0:
+                menu.menu.update(events)
+
+        for tutorial in self.tutorials:
+            tutorial.updateTick()
+
+        for tutorial in self.tutorials:
+            tutorial.layout(self.window_size, self.store.config.tutorials)
+
+        self._layout()
+        self._updateTooltip()
+        self._rebuildHitMap()
+        self._redraw()
+
+    def _layout(self) -> None:
+        """Layout every menu and tutorial for the current window size."""
+        for menu in self.menus:
+            menu.layout(self.window_size)
+        for tutorial in self.tutorials:
+            tutorial.layout(self.window_size, self.store.config.tutorials)
+
+    def _redraw(self) -> None:
+        """Render the complete UI into the cached overlay surface."""
+        self.surface.fill((0, 0, 0, 0))
+        for menu in self.menus:
+            menu.draw(self.surface)
+        if self.active_tutorial is not None:
+            self.active_tutorial.draw(self.surface)
+        self.editor.draw(self.surface)
+        self.drawTooltip(self.surface)
+        self._dirty = True
+
+    def _rebuildHitMap(self) -> None:
+        """Rebuild the screen-space hit regions for the next frame."""
+        self.hit_map.clear()
+
+        for menu in self.menus:
+            self.hit_map.add(menu.header_rect, 0, "menu-header", menu)
+            if menu.progress <= 0.0 or menu.body_rect.height <= 0:
+                continue
+            self.hit_map.add(menu.body_rect, 0, "menu-body", menu)
+            for tool in menu.ui_tools:
+                rect = tool.getRect().clip(menu.body_rect)
+                self.hit_map.add(rect, 0, "widget", tool)
+            if menu.hasScrollbar():
+                self.hit_map.add(menu.scrollTrack(), 0, "menu-scrollbar", menu)
+                self.hit_map.add(menu.scrollThumb(), 0, "menu-scrollbar-thumb", menu)
+
+        if self.active_tutorial is not None and self.active_tutorial.active:
+            tutorial = self.active_tutorial
+            self.hit_map.add(tutorial.headerRect(), 2, "tutorial-header", tutorial)
+            if tutorial.bodyRect().height > 0:
+                self.hit_map.add(tutorial.bodyRect(), 2, "tutorial-body", tutorial)
+            if tutorial.hasScrollbar():
+                self.hit_map.add(tutorial.scrollTrack(), 2, "tutorial-scrollbar", tutorial)
+
+        if self.editor.active:
+            self.hit_map.add(self.editor.rect, 1, "editor", self.editor)
+
+    def _updateTooltip(self) -> None:
+        """Advance the hover timer and select the tooltip text."""
+        if self.editor.active or self.active_tutorial is not None:
+            self._hover_widget = None
+            self._hover_ticks = 0
+            self._tooltip_text = ""
+            return
+
+        hovered: ConfigWidget | None = None
+        for menu in self.menus:
+            widget = menu.widgetAt(self._pointer)
+            if widget is not None:
+                hovered = widget
+                break
+
+        if hovered is None or hovered is not self._hover_widget:
+            self._hover_widget = hovered
+            self._hover_ticks = 0
+        elif not self._mouse_down:
+            self._hover_ticks += 1
+
+        if (
+            self._hover_widget is not None
+            and not self._mouse_down
+            and self._hover_ticks >= UI_TOOLTIP_DELAY_TICKS
+            and self._hover_widget.description
+        ):
+            self._tooltip_text = self._hover_widget.description
+        else:
+            self._tooltip_text = ""
+
+    def _resetTooltip(self) -> None:
+        """Hide the tooltip and restart the hover delay."""
+        self._tooltip_text = ""
+        self._hover_ticks = 0
+
+    def _handleValueClick(self, position: tuple[int, int]) -> bool:
+        """Open the inline editor when a numeric value label is clicked."""
+        for menu in self.menus:
+            if menu.progress <= 0.0 or not menu.body_rect.collidepoint(position):
+                continue
+            for tool in menu.ui_tools:
+                if tool.spec.widget == "RangeSlider" and tool.containsValue(position):
+                    self.editor.open(tool, self.store)
+                    self._dirty = True
+                    return True
+        return False
+
+    def _handleHeaderClick(self, position: tuple[int, int]) -> bool:
+        """Toggle a menu or tutorial when its header is clicked."""
+        for menu in self.menus:
+            if menu.header_rect.collidepoint(position):
+                menu.toggle()
+                self._dirty = True
+                return True
+        if self.active_tutorial is not None and self.active_tutorial.headerRect().collidepoint(position):
+            self.active_tutorial.toggle()
+            self._dirty = True
+            return True
+        return False
+
+    def _beginScrollDrag(self, position: tuple[int, int]) -> bool:
+        """Start a menu or tutorial scrollbar drag."""
+        for menu in self.menus:
+            if menu.beginScrollDrag(position):
+                return True
+        if self.active_tutorial is not None and self.active_tutorial.beginScrollDrag(position):
+            return True
+        return False
+
+    def _updateScrollDrags(self, position: tuple[int, int]) -> bool:
+        """Update any active scrollbar drag."""
+        for menu in self.menus:
+            if menu.updateScrollDrag(position):
+                return True
+        if self.active_tutorial is not None and self.active_tutorial.updateScrollDrag(position):
+            return True
+        return False
+
+    def _endScrollDrags(self) -> None:
+        """End every active scrollbar drag."""
+        for menu in self.menus:
+            menu.endScrollDrag()
+        if self.active_tutorial is not None:
+            self.active_tutorial.endScrollDrag()
+
+    def _handleTutorialWheel(self, event: pygame.event.Event) -> bool:
+        """Scroll an open tutorial when the pointer is over its body."""
+        tutorial = self.active_tutorial
+        if tutorial is None or not tutorial.active:
+            return False
+        if not tutorial.bodyRect().collidepoint(self._pointer):
+            return False
+        tutorial.scrollBy(-event.y * UI_WHEEL_STEP)
+        return True

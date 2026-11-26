@@ -1,8 +1,7 @@
-"""Tests for configuration loading, validation, and hot reload."""
+"""Tests for configuration loading, validation, and engine settings."""
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,7 +9,6 @@ import unittest
 from blochspheresim.config import (
     BlochVisuals,
     ConfigError,
-    ConfigWatcher,
     MAX_TRAIL_POINTS,
     buildConfig,
     collectPhysicsWarnings,
@@ -29,7 +27,8 @@ class ConfigDefaultsTest(unittest.TestCase):
             config = loadConfig(Path(directory) / "config.yaml")
         self.assertEqual(config.bloch_visuals, BlochVisuals())
         self.assertEqual(config.physics.gamma, 1.0)
-        self.assertTrue(config.physics.rwa)
+        self.assertTrue(config.engine.rwa)
+        self.assertEqual(config.engine.timespeed, 1.0)
 
     def testMissingKeysUseDefaults(self) -> None:
         """Fill in defaults for absent keys."""
@@ -58,7 +57,6 @@ class ConfigValidationTest(unittest.TestCase):
         config = buildConfig(
             {
                 "bloch_visuals": {
-                    "timespeed": 2.0,
                     "font_size": 0,
                     "label_offset": -1.0,
                     "max_frame_rate": 0,
@@ -67,14 +65,27 @@ class ConfigValidationTest(unittest.TestCase):
             }
         )
         visuals = config.bloch_visuals
-        self.assertEqual(visuals.timespeed, 1.0)
         self.assertEqual(visuals.font_size, 8)
         self.assertEqual(visuals.label_offset, 0.0)
         self.assertEqual(visuals.max_frame_rate, 1)
         self.assertEqual(visuals.latitude_opacity, 1.0)
 
-        config = buildConfig({"bloch_visuals": {"timespeed": -1.0}})
-        self.assertEqual(config.bloch_visuals.timespeed, 0.0)
+    def testTimespeedClampsAndRwaMovedToEngine(self) -> None:
+        """Clamp timespeed and read rwa only from the engine section."""
+        self.assertEqual(buildConfig({"engine": {"timespeed": 2.0}}).engine.timespeed, 1.0)
+        self.assertEqual(buildConfig({"engine": {"timespeed": -1.0}}).engine.timespeed, 0.0)
+        self.assertFalse(buildConfig({"engine": {"rwa": False}}).engine.rwa)
+        self.assertTrue(buildConfig({"physics": {"rwa": False}}).engine.rwa)
+
+    def testTutorialGeometryClamps(self) -> None:
+        """Clamp normalized tutorial centers and enforce positive sizes."""
+        config = buildConfig(
+            {"tutorials": {"width": 0, "max_height": -5, "center_x": 2.0, "center_y": -1.0}}
+        )
+        self.assertEqual(config.tutorials.width, 1)
+        self.assertEqual(config.tutorials.max_height, 1)
+        self.assertEqual(config.tutorials.center_x, 1.0)
+        self.assertEqual(config.tutorials.center_y, 0.0)
 
     def testDefaultDistanceClampedIntoRange(self) -> None:
         """Pull the default distance into the allowed range."""
@@ -97,8 +108,8 @@ class ConfigValidationTest(unittest.TestCase):
         """Reject wrong types and non-finite numbers."""
         malformed = (
             {"physics": {"b_z": "three"}},
-            {"physics": {"rwa": 1}},
-            {"physics": {"rwa": "yes"}},
+            {"engine": {"rwa": 1}},
+            {"engine": {"rwa": "yes"}},
             {"bloch_visuals": {"font_size": 12.5}},
             {"bloch_visuals": "wide"},
             {"controls": {"pan_sensitivity": -0.1}},
@@ -117,66 +128,32 @@ class ConfigValidationTest(unittest.TestCase):
                 loadConfig(path)
 
 
-class ConfigWatcherTest(unittest.TestCase):
-    """The watcher reloads only on mtime changes and survives bad edits."""
-
-    def testDetectsMtimeChange(self) -> None:
-        """Reload after the file mtime changes."""
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "config.yaml"
-            path.write_text("physics:\n  b_z: 1.0\n", encoding="utf-8")
-            watcher = ConfigWatcher(path, poll_interval=0.0)
-
-            self.assertIsNone(watcher.poll(0.0))
-
-            self._touchWithNewContent(path, "physics:\n  b_z: 2.0\n")
-            config = watcher.poll(0.0)
-            self.assertIsNotNone(config)
-            self.assertEqual(config.physics.b_z, 2.0)
-
-    def testBadEditKeepsLastConfig(self) -> None:
-        """Keep the previous config when a reload fails."""
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "config.yaml"
-            path.write_text("physics:\n  b_z: 1.0\n", encoding="utf-8")
-            watcher = ConfigWatcher(path, poll_interval=0.0)
-
-            self._touchWithNewContent(path, "physics: [unclosed\n")
-            self.assertIsNone(watcher.poll(0.0))
-
-    def _touchWithNewContent(self, path: Path, content: str) -> None:
-        """Write content and force a strictly newer mtime."""
-        path.write_text(content, encoding="utf-8")
-        stamp = path.stat().st_mtime_ns + 1_000_000_000
-        os.utime(path, ns=(stamp, stamp))
-
-
 class PhysicsWarningTest(unittest.TestCase):
     """Warnings flag questionable physics settings."""
 
     def testStrongDriveWarns(self) -> None:
         """Warn when the drive breaks the rotating-wave assumption."""
-        config = buildConfig({"physics": {"b_z": 1.0, "b_1": 0.5, "rwa": True}})
-        self.assertTrue(collectPhysicsWarnings(config.physics))
+        config = buildConfig({"physics": {"b_z": 1.0, "b_1": 0.5}, "engine": {"rwa": True}})
+        self.assertTrue(collectPhysicsWarnings(config))
 
     def testZeroCarrierWarns(self) -> None:
         """Warn about the zero-carrier rotating-wave case."""
-        config = buildConfig({"physics": {"b_z": 0.0, "rwa": True}})
-        self.assertTrue(collectPhysicsWarnings(config.physics))
+        config = buildConfig({"physics": {"b_z": 0.0}, "engine": {"rwa": True}})
+        self.assertTrue(collectPhysicsWarnings(config))
 
     def testDefaultsAreQuiet(self) -> None:
         """Stay silent for the default settings."""
-        self.assertEqual(collectPhysicsWarnings(buildConfig({}).physics), [])
+        self.assertEqual(collectPhysicsWarnings(buildConfig({})), [])
 
     def testSlowFullModelIsQuiet(self) -> None:
         """Stay silent when the full model is fast enough."""
-        config = buildConfig({"physics": {"rwa": False}})
-        self.assertEqual(collectPhysicsWarnings(config.physics), [])
+        config = buildConfig({"engine": {"rwa": False}})
+        self.assertEqual(collectPhysicsWarnings(config), [])
 
     def testFastFullModelWarns(self) -> None:
         """Warn when the full model cannot keep up."""
-        config = buildConfig({"physics": {"rwa": False, "b_z": 1.0e5}})
-        self.assertTrue(collectPhysicsWarnings(config.physics))
+        config = buildConfig({"engine": {"rwa": False}, "physics": {"b_z": 1.0e5}})
+        self.assertTrue(collectPhysicsWarnings(config))
 
 
 class TrailConfigTest(unittest.TestCase):

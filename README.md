@@ -6,7 +6,7 @@ A single-qubit Bloch sphere simulator with a ModernGL renderer, driven by a stat
 - Camera-facing, clickable axis labels (`|0>`, `|+>`, `|+i>`, ...).
 - Lab-frame and rotating-frame views.
 - Exact rotating-wave evolution, or the full time-dependent model via RK4.
-- Live-updating `config.yaml` (edit and save while the simulator is running).
+- Configuration is loaded once from `config.yaml`; the in-window UI edits values for the session only.
 - Simulation speed from 0 to 1x, plus a configurable frame-rate cap.
 
 ## Requirements

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import math
 
+import matplotlib
+matplotlib.rcParams["mathtext.fontset"] = "cm"
 import moderngl
 import numpy as np
 import pygame
+from matplotlib.font_manager import FontProperties
+from matplotlib.mathtext import MathTextParser
 
 from .camera import Camera, blochToOpenGl, toGlBytes
 from .config import BlochVisuals
@@ -36,13 +40,14 @@ LINE_VERTEX_SHADER = """
 in vec3 in_pos;
 in vec4 in_color;
 
+#define POINT_SIZE %f
 uniform mat4 u_mvp;
 
 out vec4 v_color;
 
 void main() {
     gl_Position = u_mvp * vec4(in_pos, 1.0);
-    gl_PointSize = %f;
+    gl_PointSize = POINT_SIZE;
     v_color = in_color;
 }
 """ % POINT_SIZE
@@ -131,6 +136,7 @@ TRAIL_GEOMETRY_SHADER = """
 layout(lines) in;
 layout(triangle_strip, max_vertices = 4) out;
 
+#define TRAIL_THICKNESS %f
 uniform vec2 u_viewport;
 
 in float v_alpha[];
@@ -143,13 +149,14 @@ void main() {
     vec2 a_ndc = a.xy / a.w;
     vec2 b_ndc = b.xy / b.w;
 
-    vec2 direction = normalize((b_ndc - a_ndc) * u_viewport);
-    if (length(direction) < 1e-6) {
+    vec2 to_camera = normalize((b_ndc - a_ndc) * u_viewport);
+    float dist_to_cam = length(to_camera);
+    if (dist_to_cam < 1e-6 || isnan(dist_to_cam)) {
         return;
     }
 
-    vec2 normal = vec2(-direction.y, direction.x);
-    vec2 offset = normal * (%f / u_viewport);
+    vec2 normal = vec2(-to_camera.y, to_camera.x);
+    vec2 offset = normal * (TRAIL_THICKNESS / u_viewport);
 
     gl_Position = vec4(a.xy + offset * a.w, a.z, a.w);
     g_alpha = v_alpha[0];
@@ -205,10 +212,14 @@ class Renderer:
         self._size = size
         self._font: pygame.font.Font | None = None
         self._text_cache: dict[tuple[str, int], pygame.Surface] = {}
+        self._math_parser = MathTextParser("agg")
         self._static_buffer: moderngl.Buffer | None = None
         self._static_vao: moderngl.VertexArray | None = None
         self._text_texture: moderngl.Texture | None = None
         self._text_surface = pygame.Surface(size, pygame.SRCALPHA)
+        self._ui_surface: pygame.Surface | None = None
+        self._ui_texture: moderngl.Texture | None = None
+        self._ui_dirty = True
 
         self._line_program = context.program(
             vertex_shader=LINE_VERTEX_SHADER,
@@ -255,7 +266,7 @@ class Renderer:
         self._buildStaticGeometry()
 
     def resize(self, size: tuple[int, int]) -> None:
-        """Resize the viewport and the full-window text texture."""
+        """Resize the viewport and the full-window overlay textures."""
         self._size = size
         self._context.viewport = (0, 0, size[0], size[1])
         self._text_surface = pygame.Surface(size, pygame.SRCALPHA)
@@ -265,6 +276,19 @@ class Renderer:
         self._text_texture = self._context.texture(size, 4)
         self._text_texture.filter = (moderngl.LINEAR, moderngl.LINEAR)
         self._text_texture.swizzle = "BGRA"
+
+        if self._ui_texture is not None:
+            self._ui_texture.release()
+        self._ui_texture = self._context.texture(size, 4)
+        self._ui_texture.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self._ui_texture.swizzle = "BGRA"
+        self._ui_dirty = True
+
+    def setUiOverlay(self, surface: pygame.Surface, dirty: bool) -> None:
+        """Provide the latest UI surface and mark whether it changed."""
+        self._ui_surface = surface
+        if dirty:
+            self._ui_dirty = True
 
     def draw(
         self,
@@ -301,7 +325,9 @@ class Renderer:
         self._drawState(view_projection, state_vector)
         self._context.disable(moderngl.DEPTH_TEST)
 
-        return self._drawLabels(view_projection, labels)
+        rectangles = self._drawLabels(view_projection, labels)
+        self._drawUiOverlay()
+        return rectangles
 
     def _syncTrail(self, kind: str, trail: Trail | None) -> _TrailBuffers | None:
         """Upload new samples for one history and return its GPU state."""
@@ -553,13 +579,34 @@ class Renderer:
 
         return rectangles
 
+    def _drawUiOverlay(self) -> None:
+        """Upload the cached UI surface when needed and composite it."""
+        if self._ui_surface is None or self._ui_texture is None:
+            return
+        if self._ui_surface.get_size() != self._size:
+            return
+        if self._ui_dirty:
+            self._ui_texture.write(self._ui_surface.get_view("1"))
+            self._ui_dirty = False
+        self._ui_texture.use(0)
+        self._text_program["u_texture"] = 0
+        self._overlay_vao.render(moderngl.TRIANGLE_STRIP)
+
     def _getTextSurface(self, text: str) -> pygame.Surface:
         """Render and cache one label string at the configured font size."""
         key = (text, self._visuals.font_size)
         surface = self._text_cache.get(key)
         if surface is None:
-            if self._font is None:
-                self._font = pygame.font.Font(None, self._visuals.font_size)
-            surface = self._font.render(text, True, TEXT_COLOR)
+            prop = FontProperties(size=self._visuals.font_size)
+            _ox, _oy, _width, _height, _depth, image = self._math_parser.parse(
+                text, dpi=72, prop=prop
+            )
+            height, width = image.shape
+            rgba = np.zeros((height, width, 4), dtype=np.uint8)
+            rgba[..., 0] = TEXT_COLOR[0]
+            rgba[..., 1] = TEXT_COLOR[1]
+            rgba[..., 2] = TEXT_COLOR[2]
+            rgba[..., 3] = image
+            surface = pygame.image.frombuffer(rgba.tobytes(), (width, height), "RGBA")
             self._text_cache[key] = surface
         return surface

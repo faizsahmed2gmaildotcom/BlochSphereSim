@@ -1,4 +1,4 @@
-"""Application window, event loop, and config hot reload."""
+"""Application window, event loop, and UI overlay integration."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from .config import (
     DEFAULT_CONFIG_PATH,
     Config,
     ConfigError,
-    ConfigWatcher,
     buildConfig,
     collectPhysicsWarnings,
     collectTrailWarnings,
@@ -22,6 +21,8 @@ from .config import (
 from .labels import LabelSet
 from .renderer import Renderer
 from .trail import TrailRecorder
+from .ui.config_store import ConfigStore
+from .ui.menu import UIManager
 
 
 WINDOW_SIZE = (1280, 800)
@@ -32,12 +33,13 @@ MAX_REAL_STEP = 0.1
 
 
 class App:
-    """Own the window, GL context, simulation state, and input handling."""
+    """Own the window, GL context, simulation state, UI, and input handling."""
 
     def __init__(self, config_path: Path = DEFAULT_CONFIG_PATH) -> None:
         """Load configuration, create the window, and build the simulation."""
         self._config_path = Path(config_path)
         self._config = self._loadInitialConfig()
+        self._store = ConfigStore(self._config)
         self._initializePygame()
 
         self._context = moderngl.create_context()
@@ -49,7 +51,7 @@ class App:
         self._state = self._createState(self._config)
         self._trails = TrailRecorder(self._config.bloch_visuals)
         self._labels = LabelSet()
-        self._watcher = ConfigWatcher(self._config_path)
+        self._ui = UIManager(self._store, WINDOW_SIZE)
 
         self._rotating = False
         self._middle_drag = False
@@ -67,11 +69,13 @@ class App:
             while self._running:
                 max_frame_rate = self._config.bloch_visuals.max_frame_rate
                 dt_real = clock.tick(max_frame_rate) / 1000.0
-                dt_sim = min(dt_real, MAX_REAL_STEP) * self._config.bloch_visuals.timespeed
+                dt_sim = min(dt_real, MAX_REAL_STEP) * self._config.engine.timespeed
 
                 self._trails.advance(self._state, dt_sim)
                 self._handleEvents()
-                self._pollConfig(dt_real)
+                self._ui.tick(dt_real)
+                if self._store.takeDirty():
+                    self._applyConfig(self._store.config)
                 self._draw()
         finally:
             pygame.quit()
@@ -98,20 +102,21 @@ class App:
             return buildConfig({})
 
     def _createState(self, config: Config) -> BlochState:
-        """Build the Bloch state from the physics section."""
+        """Build the Bloch state from the physics and engine sections."""
         physics = config.physics
         return BlochState(
             gamma=physics.gamma,
             b_z=physics.b_z,
             b_1=physics.b_1,
             rf_phase=physics.rf_phase,
-            rwa=physics.rwa,
+            rwa=config.engine.rwa,
             integration_steps_per_period=physics.integration_steps_per_period,
         )
 
     def _handleEvents(self) -> None:
-        """Dispatch one frame of pygame events."""
-        for event in pygame.event.get():
+        """Dispatch one frame of pygame events, after the UI filters them."""
+        events = self._ui.processEvents(pygame.event.get())
+        for event in events:
             if event.type == pygame.QUIT:
                 self._running = False
             elif event.type == pygame.KEYDOWN:
@@ -132,10 +137,8 @@ class App:
                 self._resizeIfChanged((event.x, event.y))
 
     def _handleKeyDown(self, event: pygame.event.Event) -> None:
-        """Handle the frame toggle, reset, and quit keys."""
-        if event.key == pygame.K_ESCAPE:
-            self._running = False
-        elif event.key == pygame.K_f:
+        """Handle the frame toggle and reset keys."""
+        if event.key == pygame.K_f:
             self._rotating = not self._rotating
             self._updateCaption()
         elif event.key == pygame.K_r:
@@ -157,14 +160,8 @@ class App:
                 self._labels.toggleAt(index)
                 return
 
-    def _pollConfig(self, dt_real: float) -> None:
-        """Apply a hot-reloaded config when the watcher reports one."""
-        new_config = self._watcher.poll(dt_real)
-        if new_config is not None:
-            self._applyConfig(new_config)
-
     def _applyConfig(self, config: Config) -> None:
-        """Apply a validated config without disturbing the simulation phases."""
+        """Apply validated runtime changes without disturbing simulation phases."""
         physics = config.physics
         self._renderer.applyVisuals(config.bloch_visuals)
         self._trails.applyVisuals(config.bloch_visuals)
@@ -174,7 +171,7 @@ class App:
             physics.b_z,
             physics.b_1,
             physics.rf_phase,
-            physics.rwa,
+            config.engine.rwa,
             physics.integration_steps_per_period,
         )
         self._config = config
@@ -188,7 +185,7 @@ class App:
         self._resize(target)
 
     def _resize(self, size: tuple[int, int]) -> None:
-        """Resize the window, viewport, projection, and text overlay."""
+        """Resize the window, viewport, overlays, and UI."""
         self._screen = pygame.display.set_mode(
             size,
             pygame.OPENGL | pygame.DOUBLEBUF | pygame.RESIZABLE,
@@ -196,9 +193,11 @@ class App:
         self._context.viewport = (0, 0, size[0], size[1])
         self._camera.setAspect(size[0] / max(size[1], 1))
         self._renderer.resize(size)
+        self._ui.resize(size)
 
     def _draw(self) -> None:
-        """Render the current state and refresh the display."""
+        """Render the current state, overlay, and refresh the display."""
+        self._renderer.setUiOverlay(self._ui.surface, self._ui.consumeDirty())
         self._label_rects = self._renderer.draw(
             self._camera,
             self._state.getDisplayVector(self._rotating),
@@ -216,7 +215,7 @@ class App:
     def _printWarnings(self, config: Config) -> None:
         """Print each configuration warning at most once per session."""
         messages = [
-            *collectPhysicsWarnings(config.physics),
+            *collectPhysicsWarnings(config),
             *collectTrailWarnings(config.bloch_visuals),
         ]
         for message in messages:

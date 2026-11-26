@@ -1,18 +1,16 @@
-# Bloch sphere simulator settings. Edit and save while running to hot-reload.
-# Only numbers (and the rwa toggle) are configurable; labels and text are fixed in code.
+# Bloch sphere simulator settings. Loaded once at startup and edited through the UI.
 
 bloch_visuals:
   latitude_count: 7         # forced odd; at least 1
   longitude_count: 8        # forced even; at least 2
   latitude_opacity: 0.25
   longitude_opacity: 0.55
-  label_offset: 0.05        # fraction of the sphere radius beyond the surface
+  label_offset: 0.1         # fraction of the sphere radius beyond the surface
   font_size: 20
-  timespeed: 1.0            # 0..1; scales simulated time per real second
-  max_frame_rate: 60        # loop cap in frames per second
+  max_frame_rate: 60        # graphical FPS cap
   trail_solid_duration: 1.5       # simulated seconds of fully opaque trail behind the vector
   trail_fading_duration: 0.5      # simulated seconds fading linearly to transparent
-  trail_sample_interval: 0.0167 # simulated seconds between trail points; 0 durations disable
+  trail_sample_interval: 0.0167   # simulated seconds between trail points; 0 durations disable
 
 controls:
   pan_sensitivity: 0.005    # radians of orbit per pixel of middle-drag
@@ -26,8 +24,17 @@ physics:
   b_z: 3.0                  # static field along z
   b_1: 0.3                  # RF amplitude; keep b_1 << b_z for rotating-wave accuracy
   rf_phase: 0.0             # RF phase in radians; pi/2 drives about the y' axis
-  rwa: true                 # true = exact rotating-wave solution, false = full model
   integration_steps_per_period: 512   # full model only; at least 16
+
+engine:
+  rwa: true                 # true = exact rotating-wave solution, false = full model
+  timespeed: 1.0            # 0..1; scales simulated time per real second
+
+tutorials:                  # hidden tutorial-box geometry
+  width: 720
+  max_height: 560
+  center_x: 0.5
+  center_y: 0.5
 
 # Real proton example (the lab view aliases; the rotating frame stays readable):
 #   gamma: 2.675e8   b_z: 1.0   b_1: 1e-5   timespeed: 1e-4   rwa: true

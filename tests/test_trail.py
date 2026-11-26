@@ -18,7 +18,7 @@ def _computeAlpha(age: float, solid: float, fade: float) -> float:
     if age < 0.0:
         return 0.0
     if fade <= 0.0:
-        return 0.0
+        return 1.0 if age <= solid else 0.0
 
     if age <= solid:
         return 1.0
