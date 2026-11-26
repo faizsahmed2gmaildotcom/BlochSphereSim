@@ -98,9 +98,9 @@ def renderInline(text: str, font_size: int, color: ColorType) -> pygame.Surface:
     for part in parts:
         try:
             if part.startswith("$") and part.endswith("$"):
-                surfaces.append(mathSurface(part[1:-1], font_size, color))
+                surfaces.append(mathSurface(part[1:-1].rstrip("\\"), font_size, color))
             else:
-                surfaces.append(mathSurface(r"\mathrm{" + part + "}", font_size, color))
+                surfaces.append(mathSurface(r"\mathrm{" + part.rstrip("\\") + "}", font_size, color))
         except Exception:
             surfaces.append(_placeholderSurface(font_size, color))
 
@@ -139,6 +139,7 @@ def wrapInline(
     if not lines:
         lines.append("")
 
+    print(lines)
     return [renderInline(line, font_size, color) for line in lines]
 
 
@@ -148,7 +149,7 @@ def renderBlock(
         font_size: int,
         color: ColorType,
 ) -> pygame.Surface:
-    """Render a wrapped rich-text block, honouring explicit newlines."""
+    """Render a wrapped rich-text block, honoring explicit newlines."""
     key = (text, width, font_size, color)
     cached = _BLOCK_CACHE.get(key)
     if cached is not None:
@@ -211,11 +212,10 @@ def plainWidth(text: str, font_size: int) -> int:
 def uiFont(font_size: int) -> pygame.font.Font:
     """Return a cached UI font that works with pygame-ce."""
     key = (UI_FONT_NAME, font_size)
-    font = _FONT_CACHE.get(key)
-    if font is None:
+    if key not in _FONT_CACHE:
         font = pygame.font.SysFont(UI_FONT_NAME, font_size)
         _FONT_CACHE[key] = font
-    return font
+    return _FONT_CACHE[key]
 
 
 def _font(font_size: int) -> pygame.font.Font:
