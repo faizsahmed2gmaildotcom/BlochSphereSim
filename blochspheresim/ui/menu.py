@@ -41,6 +41,12 @@ from .theme import (
 from .tutorial import Tutorial
 
 
+def _cacheTooltipSurfaces(texts):
+    """Cache tooltip surfaces to prevent lag spikes when loading them."""
+    for text in texts:
+        tooltipSurface(text, UI_TOOLTIP_MAX_WIDTH, UI_FONT_SIZE)
+
+
 class UIMenu:
     """One collapsible corner menu with a custom header and scrollbar."""
 
@@ -344,6 +350,7 @@ class UIManager:
             actions = tutorial_actions if menu_spec.name == "tutorials" else []
             menu = UIMenu(menu_spec, store, specs, actions)
             self.menus.append(menu)
+        _cacheTooltipSurfaces(spec.description for spec in widget_specs)
 
         self._layout()
         self._updateTick()
