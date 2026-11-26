@@ -122,7 +122,7 @@ class InlineEditor:
         value = float(store.get(widget.config_id))
         self.widget = widget
         self.rect = widget.editorRect()
-        self.text = formatSig(value, 6)
+        self.text = formatSig(value, 4)
         self.caret = len(self.text)
         self.anchor = 0
         self.error = False
@@ -194,7 +194,7 @@ class InlineEditor:
         pygame.draw.rect(surface, border, self.rect, width=1, border_radius=4)
 
         font = uiFont(UI_EDITOR_FONT_SIZE)
-        inner = self.rect.inflate(-2 * UI_EDITOR_PADDING, -2 * UI_EDITOR_PADDING)
+        inner = self.rect.inflate(-2 * UI_EDITOR_PADDING, -0.5 * UI_EDITOR_PADDING)
         text_surface = font.render(self.text, True, UI_TEXT)
         caret_x = font.size(self.text[: self.caret])[0]
         text_width = text_surface.get_width()
