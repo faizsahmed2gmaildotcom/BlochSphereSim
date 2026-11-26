@@ -344,6 +344,8 @@ class UIManager:
             actions = tutorial_actions if menu_spec.name == "tutorials" else []
             menu = UIMenu(menu_spec, store, specs, actions)
             self.menus.append(menu)
+        for spec in widget_specs:
+            tooltipSurface(spec.description, UI_TOOLTIP_MAX_WIDTH, UI_FONT_SIZE)
 
         self._layout()
         self._updateTick()
