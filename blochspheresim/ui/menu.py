@@ -74,7 +74,7 @@ class UIMenu:
         self._grab_offset = 0
         self._window_size = (1, 1)
 
-        self.width = self._computeWidth(store, widget_specs, tutorials)
+        self.width = self._computeWidth(widget_specs, tutorials)
         self.menu = self._buildMenu(store, widget_specs, tutorials or [])
 
     def toggle(self) -> None:
@@ -206,7 +206,6 @@ class UIMenu:
 
     def _computeWidth(
         self,
-        store: ConfigStore,
         widget_specs: list[ConfigWidgetSpec],
         tutorials: list[tuple[TutorialSpec, Callable[[], None]]] | None,
     ) -> int:
@@ -279,7 +278,7 @@ class UIMenu:
                 spec.display_name,
                 1 if bool(value) else 0,
                 state_values=(False, True),
-                state_text=("", ""),
+                state_text=spec.state_texts,
                 onchange=partial(self._onWidgetChange, spec.config_id),
                 width=max(80, self.width - 2 * UI_PADDING - title_width - 110),
             )

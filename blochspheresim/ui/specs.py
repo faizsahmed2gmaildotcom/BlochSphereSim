@@ -39,6 +39,7 @@ class ConfigWidgetSpec:
     widget: str
     valid_values: tuple[Any, ...]
     display_name: str
+    state_texts: tuple[str, str]
     description: str = ""
     step: float | None = None
     input_anchor: str = "value"
@@ -124,16 +125,16 @@ def loadTutorials(path: Path = TUTORIAL_CONFIG_PATH) -> list[TutorialSpec]:
     return tutorials
 
 
-def _parseConfigWidget(entry: Any, store: ConfigStore) -> ConfigWidgetSpec:
+def _parseConfigWidget(entry: dict[str, Any], store: ConfigStore) -> ConfigWidgetSpec:
     """Validate one interactive-configs entry."""
     if not isinstance(entry, dict):
         raise SpecError("entry must be an object")
 
-    menu = entry.get("menu")
-    value_name = entry.get("value-name")
-    widget = entry.get("widget")
-    display_name = entry.get("display-name")
-    valid_values = entry.get("valid-values")
+    menu = entry.get("menu", "")
+    value_name = entry.get("value-name", "")
+    widget = entry.get("widget", "")
+    display_name = entry.get("display-name", "")
+    valid_values: list[Any] = entry.get("valid-values", [False, True])
 
     if menu not in MENU_BY_NAME:
         raise SpecError(f"unknown menu '{menu}'")
@@ -152,17 +153,26 @@ def _parseConfigWidget(entry: Any, store: ConfigStore) -> ConfigWidgetSpec:
     except ConfigError as error:
         raise SpecError(str(error)) from error
 
+    state_texts: list[str] = entry.get("state-texts", ["", ""])
     if widget == "ToggleSwitch":
-        normalized = tuple(_asBool(value) for value in valid_values)
-        if normalized != (False, True):
-            raise SpecError("ToggleSwitch valid-values must be ['false', 'true']")
-        valid: tuple[Any, ...] = normalized
+        if valid_values != [False, True]:
+            raise SpecError("'ToggleSwitch' widget 'valid-values' must be '[\"false\", \"true\"]'")
+        valid = (False, True)
+
+        if "state-texts" not in entry:
+            raise SpecError("Expected 'state-texts' for widget 'ToggleSwitch'")
+        if not isinstance(state_texts, list) or len(state_texts) != 2:
+            raise SpecError(f"'state-texts': expected list of length 2, found length {len(state_texts)} '{state_texts}'")
+        if not all(map(lambda st: isinstance(st, str), state_texts)):
+            raise SpecError(f"'state-texts': expected list of strings, found \"{state_texts}\"")
     else:
         valid = tuple(_asNumber(value) for value in valid_values)
         if len(valid) == 2 and valid[0] >= valid[1]:
             raise SpecError("continuous slider range must be increasing")
         if len(valid) > 2 and any(left >= right for left, right in zip(valid, valid[1:])):
             raise SpecError("discrete slider values must be strictly increasing")
+        if "state-texts" in entry:
+            raise SpecError("only 'ToggleSwitch' widgets can have 'state-texts'")
 
     step = entry.get("step")
     if step is not None:
@@ -195,6 +205,7 @@ def _parseConfigWidget(entry: Any, store: ConfigStore) -> ConfigWidgetSpec:
         widget=widget,
         valid_values=valid,
         display_name=display_name,
+        state_texts=(state_texts[0], state_texts[1]),
         description=description,
         step=step,
         input_anchor=anchor,

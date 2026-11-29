@@ -36,5 +36,5 @@ tutorials:                  # hidden tutorial-box geometry
   center_x: 0.5
   center_y: 0.5
 
-# Real proton example (the lab view aliases; the rotating frame stays readable):
+# Real proton example (the lab frame aliases; the rotating frame stays readable):
 #   gamma: 2.675e8   b_z: 1.0   b_1: 1e-5   timespeed: 1e-4   rwa: true
