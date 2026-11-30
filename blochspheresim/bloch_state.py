@@ -203,7 +203,7 @@ class BlochState:
         cosine = math.cos(angle)
         sine = math.sin(angle)
         x, y, z = vector
-        return (cosine * x - sine * y, sine * x + cosine * y, z)
+        return cosine * x - sine * y, sine * x + cosine * y, z
 
     def _rotateAboutAxis(
         self,

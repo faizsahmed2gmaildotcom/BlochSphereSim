@@ -25,19 +25,16 @@ class ConfigStore:
             raise ConfigError(f"unknown config value '{config_id}'")
         return getattr(section, key)
 
-    def set(self, config_id: str, value: Any) -> None:
+    def set(self, config_id: str, new_value: Any) -> None:
         """Validate and apply one value, clamping finite numbers."""
-        section_name, key = self._split(config_id)
+        section_name, value_name = self._split(config_id)
         section = getattr(self.config, section_name)
-        if not hasattr(section, key):
+        if not hasattr(section, value_name):
             raise ConfigError(f"unknown config value '{config_id}'")
+        old_value = getattr(section, value_name)
 
-        section_raw = self._raw.setdefault(section_name, {})
-        section_raw[key] = value
-        updated = buildConfig(self._raw)
-
-        if asdict(updated) != asdict(self.config):
-            self.config = updated
+        if old_value != new_value:
+            setattr(section, value_name, new_value)
             self._dirty = True
 
     def takeDirty(self) -> bool:

@@ -36,6 +36,14 @@
     "step": 0.01
   },
   {
+    "menu": "physics",
+    "value-name": "ref_frame",
+    "widget": "ToggleSwitch",
+    "display-name": "Reference Frame",
+    "state-texts": ["Lab", "Rotating"],
+    "description": "Swap between frames of reference."
+  },
+  {
     "menu": "engine",
     "value-name": "rwa",
     "widget": "ToggleSwitch",

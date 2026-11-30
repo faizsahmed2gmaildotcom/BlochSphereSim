@@ -24,7 +24,6 @@ from .trail import TrailRecorder
 from .ui.config_store import ConfigStore
 from .ui.menu import UIManager
 
-
 WINDOW_SIZE = (1280, 800)
 WINDOW_CAPTION = "Bloch Sphere Simulator"
 LAB_FRAME = "Lab Frame"
@@ -56,7 +55,7 @@ class App:
         self._rotating = False
         self._middle_drag = False
         self._running = True
-        self._label_rects: list[tuple[int, tuple[int, int, int, int]]] = []
+        self._label_rects: list[tuple[int, pygame.Rect]] = []
         self._printed_warnings: set[str] = set()
 
         self._updateCaption()
@@ -139,8 +138,7 @@ class App:
     def _handleKeyDown(self, event: pygame.event.Event) -> None:
         """Handle the frame toggle and reset keys."""
         if event.key == pygame.K_f:
-            self._rotating = not self._rotating
-            self._updateCaption()
+            print("F pressed!")
         elif event.key == pygame.K_r:
             self._state.reset()
             self._trails.clear()
@@ -162,10 +160,11 @@ class App:
 
     def _applyConfig(self, config: Config) -> None:
         """Apply validated runtime changes without disturbing simulation phases."""
-        physics = config.physics
         self._renderer.applyVisuals(config.bloch_visuals)
         self._trails.applyVisuals(config.bloch_visuals)
         self._camera.applyControls(config.controls)
+        self._rotating = config.physics.ref_frame
+        physics = config.physics
         self._state.setFields(
             physics.gamma,
             physics.b_z,
@@ -174,6 +173,7 @@ class App:
             config.engine.rwa,
             physics.integration_steps_per_period,
         )
+
         self._config = config
         self._printWarnings(config)
 
@@ -224,7 +224,7 @@ class App:
                 self._printed_warnings.add(message)
 
 
-def _rectContains(rectangle: tuple[int, int, int, int], position: tuple[int, int]) -> bool:
+def _rectContains(rectangle: pygame.Rect, position: tuple[int, int]) -> bool:
     """Return whether a pygame-style rectangle contains a point."""
     left, top, width, height = rectangle
     x, y = position

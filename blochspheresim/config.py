@@ -58,6 +58,7 @@ class Physics:
     b_1: float = 0.3
     rf_phase: float = 0.0
     integration_steps_per_period: int = 512
+    ref_frame: bool = False
 
 
 @dataclass

@@ -139,7 +139,6 @@ def wrapInline(
     if not lines:
         lines.append("")
 
-    print(lines)
     return [renderInline(line, font_size, color) for line in lines]
 
 

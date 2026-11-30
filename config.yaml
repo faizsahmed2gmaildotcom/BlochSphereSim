@@ -25,6 +25,7 @@ physics:
   b_1: 0.3                  # RF amplitude; keep b_1 << b_z for rotating-wave accuracy
   rf_phase: 0.0             # RF phase in radians; pi/2 drives about the y' axis
   integration_steps_per_period: 512   # full model only; at least 16
+  ref_frame: false
 
 engine:
   rwa: true                 # true = exact rotating-wave solution, false = full model
