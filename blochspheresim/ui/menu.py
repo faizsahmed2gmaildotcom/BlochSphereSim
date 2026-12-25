@@ -387,11 +387,11 @@ class UIManager:
         self._layout()
         self._updateTick()
 
-    def processEvents(self, events: list[pygame.event.Event]) -> list[pygame.event.Event]:
+    def processEvents(self, events: list[pygame.event.Event]) -> tuple[list[pygame.event.Event], bool]:
         """Consume UI events and return the events left for the simulation."""
         remaining: list[pygame.event.Event] = []
         for event in events:
-            if event.type in (pygame.QUIT, pygame.VIDEORESIZE, pygame.WINDOWRESIZED, pygame.WINDOWCLOSE):
+            if event.type in {pygame.QUIT, pygame.VIDEORESIZE, pygame.WINDOWRESIZED, pygame.WINDOWCLOSE}:
                 remaining.append(event)
                 continue
 
@@ -463,7 +463,8 @@ class UIManager:
 
             remaining.append(event)
 
-        return remaining
+        consumed = len(events) != len(remaining)
+        return remaining, consumed
 
     def tick(self, dt_real: float) -> None:
         """Advance the UI at its half-frame-rate cadence."""

@@ -42,8 +42,8 @@ class BlochVisuals:
 class Controls:
     """Camera sensitivities and distance limits."""
 
-    pan_sensitivity: float = 0.005
-    scroll_sensitivity: float = 0.1
+    pan_sensitivity: float = 5.0
+    scroll_sensitivity: float = 5.0
     default_distance: float = 3.0
     min_distance: float = 1.5
     max_distance: float = 10.0

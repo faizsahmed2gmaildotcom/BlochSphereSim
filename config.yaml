@@ -13,8 +13,8 @@ bloch_visuals:
   trail_sample_interval: 0.0167   # simulated seconds between trail points; 0 durations disable
 
 controls:
-  pan_sensitivity: 0.005    # radians of orbit per pixel of middle-drag
-  scroll_sensitivity: 0.1   # logarithmic distance change per wheel notch
+  pan_sensitivity: 5.0      # radians of orbit per pixel of middle-drag
+  scroll_sensitivity: 5.0   # logarithmic distance change per wheel notch
   default_distance: 3.0     # camera distance from the center at startup and on R
   min_distance: 1.5
   max_distance: 10.0

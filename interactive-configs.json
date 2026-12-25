@@ -21,7 +21,7 @@
     "menu": "physics",
     "value-name": "b_1",
     "widget": "RangeSlider",
-    "valid-values": [0.0, 5.0],
+    "valid-values": [0.0, 1.0],
     "display-name": "Bx",
     "description": "RF field amplitude.",
     "step": 0.01
@@ -64,18 +64,18 @@
     "menu": "controls",
     "value-name": "pan_sensitivity",
     "widget": "RangeSlider",
-    "valid-values": [0.001, 0.01],
+    "valid-values": [1.0, 10.0],
     "display-name": "Pan Sensitivity",
     "description": "Middle-click+drag sensitivity.",
-    "step": 0.0001
+    "step": 0.1
   },
   {
     "menu": "controls",
     "value-name": "scroll_sensitivity",
     "widget": "RangeSlider",
-    "valid-values": [0.01, 0.1],
+    "valid-values": [1.0, 10.0],
     "display-name": "Zoom Sensitivity",
     "description": "",
-    "step": 0.001
+    "step": 0.1
   }
 ]

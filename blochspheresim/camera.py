@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from math import sqrt
 
 from .config import Controls
 
@@ -20,7 +21,7 @@ WINDOW_ASPECT = 1280.0 / 800.0
 FIELD_OF_VIEW_DEGREES = 45.0
 NEAR_PLANE = 0.1
 FAR_PLANE = 100.0
-MAX_ELEVATION = math.pi / 2.0 - 0.01
+MAX_ELEVATION = math.pi / 2.0 - 1e-4
 
 
 def blochToOpenGl(point: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -72,6 +73,55 @@ def lookAtMatrix(eye: np.ndarray) -> np.ndarray:
     )
 
 
+class KeyboardKeys:
+    def __init__(self):
+        self.UP: bool = False
+        self.DOWN: bool = False
+        self.LEFT: bool = False
+        self.RIGHT: bool = False
+
+    def __getitem__(self, name):
+        if not hasattr(self, name):
+            raise AttributeError(f"Class {KeyboardKeys.__name__} missing attribute {name};"
+                                 f"possible attributes {vars(self)}")
+        return getattr(self, name)
+
+    def __setitem__(self, name, val):
+        if not hasattr(self, name):
+            raise AttributeError(f"Class {KeyboardKeys.__name__} missing attribute {name};"
+                                 f"possible attributes {vars(self)}")
+        setattr(self, name, val)
+
+    def reset(self):
+        for var in vars(self):
+            setattr(self, var, False)
+
+
+class CameraPan:
+    def __init__(self, x=0.0, y=0.0):
+        self.x = x
+        self.y = y
+
+    def reset(self):
+        self.x = self.y = 0.0
+
+    def mag(self):
+        return sqrt(self.x ** 2 + self.y ** 2)
+
+    def __iadd__(self, other: CameraPan):
+        self.x += other.x
+        self.y += other.y
+        return self
+
+    def __mul__(self, val: float):
+        new = CameraPan(self.x * val, self.y * val)
+        return new
+
+    def __truediv__(self, val: float):
+        new = CameraPan(self.x / val, self.y / val)
+        return new
+
+
 class Camera:
     """Orbit camera expressed as azimuth, elevation, and distance from the origin."""
 
@@ -85,8 +135,8 @@ class Camera:
         self.scroll_sensitivity = controls.scroll_sensitivity
         self.min_distance = controls.min_distance
         self.max_distance = controls.max_distance
-        self.orbit_disp = np.zeros(2, float)
-        self.pan_vec = np.zeros(2, float)
+        self.orbit_disp = CameraPan()
+        self.keys = KeyboardKeys()
 
     def applyControls(self, controls: Controls) -> None:
         """Adopt live sensitivities and limits, clamping the current distance."""
@@ -98,25 +148,25 @@ class Camera:
 
     def reset(self, controls: Controls) -> None:
         """Return to the default orientation and distance."""
-        self.azimuth = 0.0
-        self.elevation = 0.0
+        self.azimuth = self.elevation = 0.0
+        self.orbit_disp.reset()
         self.distance = _clamp(controls.default_distance, controls.min_distance, controls.max_distance)
 
     def orbit(self, dt: float) -> None:
         """Orbit from displacement & velocity buffers, keeping elevation away from the poles."""
-        pan_mag = np.linalg.norm(self.pan_vec)
+        pan_direction = CameraPan(self.keys.LEFT - self.keys.RIGHT, self.keys.UP - self.keys.DOWN)
+        pan_mag = pan_direction.mag()
         if pan_mag != 0.0:
-            orbit_vel = self.pan_vec / pan_mag * 100.0
-            self.orbit_disp += orbit_vel * dt
+            self.orbit_disp += pan_direction / pan_mag * dt * 0.25
 
-        self.azimuth -= self.orbit_disp[0] * self.pan_sensitivity
-        self.elevation += self.orbit_disp[1] * self.pan_sensitivity
+        self.azimuth -= self.orbit_disp.x * self.pan_sensitivity
+        self.elevation += self.orbit_disp.y * self.pan_sensitivity
         self.elevation = _clamp(self.elevation, -MAX_ELEVATION, MAX_ELEVATION)
-        self.orbit_disp[0] = self.orbit_disp[1] = 0.0
+        self.orbit_disp.reset()
 
     def zoom(self, notches: float) -> None:
         """Scale the distance exponentially per wheel notch, then clamp it."""
-        self.distance *= math.exp(-notches * self.scroll_sensitivity)
+        self.distance *= math.exp(-notches * self.scroll_sensitivity * 2.5e-3)
         self.distance = _clamp(self.distance, self.min_distance, self.max_distance)
 
     def setAspect(self, aspect: float) -> None:
