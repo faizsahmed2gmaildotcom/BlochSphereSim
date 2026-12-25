@@ -319,17 +319,16 @@ class InlineEditor:
         start, end = self._selection()
         selected = self.text[start:end] or self.text
         try:
-            pygame.scrap.put(pygame.SCRAP_TEXT, selected.encode("utf-8"))
+            pygame.scrap.put_text(pygame.SCRAP_TEXT)
         except Exception:
             pass
 
     def _paste(self) -> None:
         """Paste clipboard text into the editor."""
         try:
-            raw = pygame.scrap.get(pygame.SCRAP_TEXT)
+            text = pygame.scrap.get_text()
         except Exception:
-            raw = None
-        if not raw:
+            text = None
+        if not text:
             return
-        text = raw.decode("utf-8", errors="ignore").replace("\x00", "")
         self._insert(text)

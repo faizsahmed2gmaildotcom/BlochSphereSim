@@ -59,7 +59,7 @@ UI_MENUS: tuple[UIMenuSpec, ...] = (
     UIMenuSpec("physics", "Physics", "top-left", UI_MENU_MAX_HEIGHTS["physics"]),
     UIMenuSpec("engine", "Engine", "top-right", UI_MENU_MAX_HEIGHTS["engine"]),
     UIMenuSpec("controls", "Controls", "bottom-right", UI_MENU_MAX_HEIGHTS["controls"]),
-    UIMenuSpec("tutorials", "Tutorials", "bottom-left", UI_MENU_MAX_HEIGHTS["tutorials"]),
+    UIMenuSpec("tutorials", "Info", "bottom-left", UI_MENU_MAX_HEIGHTS["tutorials"]),
 )
 
 MENU_BY_NAME = {menu.name: menu for menu in UI_MENUS}

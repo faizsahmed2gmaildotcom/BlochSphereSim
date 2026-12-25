@@ -346,7 +346,7 @@ class UIManager:
         ]
         for menu_spec in UI_MENUS:
             specs = [spec for spec in widget_specs if spec.menu == menu_spec.name]
-            actions = tutorial_actions if menu_spec.name == "tutorials" else []
+            actions = tutorial_actions if menu_spec.name == "tutorials" else None
             menu = UIMenu(menu_spec, store, specs, actions)
             self.menus.append(menu)
         _cacheTooltipSurfaces(spec.description for spec in widget_specs)
@@ -454,7 +454,7 @@ class UIManager:
                 remaining.append(event)
                 continue
 
-            if event.type == pygame.KEYDOWN:
+            if (event.type == pygame.KEYDOWN) or (event.type == pygame.KEYUP):
                 self._resetTooltip()
                 if self.hit_map.anyAt(self._pointer):
                     continue
