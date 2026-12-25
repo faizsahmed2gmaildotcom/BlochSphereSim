@@ -3,14 +3,13 @@
 
 moderngl==5.13.0
 numpy==2.5.5
-pygame-ce==2.5.8
+pygame-ce==2.5.9
 pygame-menu-ce==4.5.4
-PyYAML==6.0.4
+PyYAML==6.0.5
 pyrr==0.10.3
 matplotlib==3.11.2
+pygame-menu==4.5.4
 
 # Transitive dependencies: moderngl's context backend and pyrr's dispatch library.
-glcontext==3.1.0
+glcontext==3.3.0
 multipledispatch==1.0.0
-
-pygame-menu

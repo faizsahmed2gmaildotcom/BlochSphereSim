@@ -72,6 +72,7 @@ class App:
 
                 self._trails.advance(self._state, dt_sim)
                 self._handleEvents()
+                self._camera.orbit(dt_real)
                 self._ui.tick(dt_real)
                 if self._store.takeDirty():
                     self._applyConfig(self._store.config)
@@ -120,6 +121,8 @@ class App:
                 self._running = False
             elif event.type == pygame.KEYDOWN:
                 self._handleKeyDown(event)
+            elif event.type == pygame.KEYUP:
+                self._handleKeyUp(event)
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 self._handleMouseButtonDown(event)
             elif event.type == pygame.MOUSEBUTTONUP:
@@ -127,7 +130,8 @@ class App:
                     self._middle_drag = False
             elif event.type == pygame.MOUSEMOTION:
                 if self._middle_drag:
-                    self._camera.orbit(event.rel[0], event.rel[1])
+                    self._camera.orbit_disp[0] += event.rel[0]
+                    self._camera.orbit_disp[1] += event.rel[1]
             elif event.type == pygame.MOUSEWHEEL:
                 self._camera.zoom(event.y)
             elif event.type == pygame.VIDEORESIZE:
@@ -136,13 +140,33 @@ class App:
                 self._resizeIfChanged((event.x, event.y))
 
     def _handleKeyDown(self, event: pygame.event.Event) -> None:
-        """Handle the frame toggle and reset keys."""
+        """Handle the frame toggle, reset, and arrow keys."""
         if event.key == pygame.K_f:
-            print("F pressed!")
+            print("F pressed! This will toggle the reference frame in the future.")
         elif event.key == pygame.K_r:
             self._state.reset()
             self._trails.clear()
             self._camera.reset(self._config.controls)
+
+        if event.key == pygame.K_LEFT:
+            self._camera.pan_vec[0] += 1
+        elif event.key == pygame.K_RIGHT:
+            self._camera.pan_vec[0] -= 1
+        elif event.key == pygame.K_UP:
+            self._camera.pan_vec[1] += 1
+        elif event.key == pygame.K_DOWN:
+            self._camera.pan_vec[1] -= 1
+
+    def _handleKeyUp(self, event: pygame.event.Event):
+        """Handle arrow keys."""
+        if event.key == pygame.K_LEFT:
+            self._camera.pan_vec[0] -= 1
+        elif event.key == pygame.K_RIGHT:
+            self._camera.pan_vec[0] += 1
+        elif event.key == pygame.K_UP:
+            self._camera.pan_vec[1] -= 1
+        elif event.key == pygame.K_DOWN:
+            self._camera.pan_vec[1] += 1
 
     def _handleMouseButtonDown(self, event: pygame.event.Event) -> None:
         """Start a middle-drag orbit or toggle a clicked label."""

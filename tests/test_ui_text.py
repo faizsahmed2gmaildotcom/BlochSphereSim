@@ -7,10 +7,10 @@ import unittest
 import pygame
 
 from blochspheresim.ui.hit import scrollPercentFromThumb, scrollbarThumb
-from blochspheresim.ui.text import formatSig
+from blochspheresim.ui.text import formatSig, formatDec
 
 
-class FormatSigTest(unittest.TestCase):
+class FormatSigDecTest(unittest.TestCase):
     """All displayed numbers use three significant figures."""
 
     def testThreeSignificantFigures(self) -> None:
@@ -25,11 +25,29 @@ class FormatSigTest(unittest.TestCase):
         }
         for value, expected in cases.items():
             with self.subTest(value=value):
-                self.assertEqual(formatSig(value), expected)
+                self.assertEqual(formatSig(value, 3), expected)
 
     def testCustomSignificantFigures(self) -> None:
         """Support a wider precision for the inline editor."""
         self.assertEqual(formatSig(1.234567, 6), "1.23457")
+
+    def testThreeDecimalPlaces(self) -> None:
+        """Format zero, fractions, negatives, and large values."""
+        cases = {
+            0.0: "0.000",
+            1.0: "1.000",
+            1.2345: "1.234",
+            0.0015432: "0.002",
+            -12.345: "-12.345",
+            123456.0: "123456.000",
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(formatDec(value, 3), expected)
+
+    def testCustomDecimalPlaces(self):
+        """Support a wider precision for the inline editor."""
+        self.assertEqual(formatDec(1.23456789, 6), "1.234568")
 
 
 class ScrollbarTest(unittest.TestCase):

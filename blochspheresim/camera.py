@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from typing import Literal
 
 import numpy as np
 
@@ -86,6 +85,8 @@ class Camera:
         self.scroll_sensitivity = controls.scroll_sensitivity
         self.min_distance = controls.min_distance
         self.max_distance = controls.max_distance
+        self.orbit_disp = np.zeros(2, float)
+        self.pan_vec = np.zeros(2, float)
 
     def applyControls(self, controls: Controls) -> None:
         """Adopt live sensitivities and limits, clamping the current distance."""
@@ -101,11 +102,17 @@ class Camera:
         self.elevation = 0.0
         self.distance = _clamp(controls.default_distance, controls.min_distance, controls.max_distance)
 
-    def orbit(self, dx: float, dy: float) -> None:
-        """Orbit by a pixel delta, keeping elevation away from the poles."""
-        self.azimuth -= dx * self.pan_sensitivity
-        self.elevation += dy * self.pan_sensitivity
+    def orbit(self, dt: float) -> None:
+        """Orbit from displacement & velocity buffers, keeping elevation away from the poles."""
+        pan_mag = np.linalg.norm(self.pan_vec)
+        if pan_mag != 0.0:
+            orbit_vel = self.pan_vec / pan_mag * 100.0
+            self.orbit_disp += orbit_vel * dt
+
+        self.azimuth -= self.orbit_disp[0] * self.pan_sensitivity
+        self.elevation += self.orbit_disp[1] * self.pan_sensitivity
         self.elevation = _clamp(self.elevation, -MAX_ELEVATION, MAX_ELEVATION)
+        self.orbit_disp[0] = self.orbit_disp[1] = 0.0
 
     def zoom(self, notches: float) -> None:
         """Scale the distance exponentially per wheel notch, then clamp it."""

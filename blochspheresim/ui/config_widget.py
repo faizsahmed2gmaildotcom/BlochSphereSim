@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Callable
+from typing import Any
 
 import pygame
 import pygame_menu
 
 from .config_store import ConfigStore
-from .hit import valueTextRect
 from .specs import ConfigWidgetSpec
-from .text import formatSig, uiFont
+from .text import formatDec, uiFont
 from .theme import (
     UI_ACCENT,
     UI_EDITOR_BACKGROUND,
@@ -100,7 +99,7 @@ class ConfigWidget:
         """Show the current numeric value in the slider title."""
         if self.spec.widget != "RangeSlider":
             return
-        self.value_label = formatSig(float(value))
+        self.value_label = formatDec(float(value))
         self.widget.set_title(f"{self.spec.display_name}  {self.value_label}")
 
 
@@ -122,7 +121,7 @@ class InlineEditor:
         value = float(store.get(widget.config_id))
         self.widget = widget
         self.rect = widget.editorRect()
-        self.text = formatSig(value, 4)
+        self.text = formatDec(value, 4)
         self.caret = len(self.text)
         self.anchor = 0
         self.error = False

@@ -37,6 +37,11 @@ def formatSig(value: float, sf: int = 3) -> str:
     return f"{round(value, decimals):.0f}"
 
 
+def formatDec(value: float, dp: int = 3) -> str:
+    """Format a number with the requested number of decimal places."""
+    return f"{value:.{dp}f}"
+
+
 def mathSurface(text: str, font_size: int, color: ColorType) -> pygame.Surface:
     """Render one mathtext expression to an RGBA surface."""
     key = (text, font_size, color)
