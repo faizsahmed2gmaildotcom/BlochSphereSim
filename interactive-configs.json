@@ -32,7 +32,7 @@
     "widget": "RangeSlider",
     "valid-values": [0.0, 3.141592653589793],
     "display-name": "RF Phase",
-    "description": "RF drive phase in radians. $\\pi/2$ drives about the $y'$ axis.",
+    "description": "RF drive phase in radians. $\\pi/2$ drives about the $-y'$ axis.",
     "step": 0.01
   },
   {
@@ -49,7 +49,7 @@
     "widget": "ToggleSwitch",
     "display-name": "RWA",
     "state-texts": ["OFF", "ON"],
-    "description": "ON: use the rotating-wave approximation.\nOFF: use the full RK4 model."
+    "description": "ON: use the Rotating-Wave Approximation.\nOFF: you already know."
   },
   {
     "menu": "engine",
@@ -57,7 +57,7 @@
     "widget": "RangeSlider",
     "valid-values": [0.1, 1.0],
     "display-name": "Timespeed",
-    "description": "Simulation speed relative to IRL.",
+    "description": "Simulation speed.",
     "step": 0.01
   },
   {
@@ -66,7 +66,7 @@
     "widget": "RangeSlider",
     "valid-values": [1.0, 10.0],
     "display-name": "Pan Sensitivity",
-    "description": "Middle-click+drag sensitivity.",
+    "description": "",
     "step": 0.1
   },
   {

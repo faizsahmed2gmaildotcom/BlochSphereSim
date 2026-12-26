@@ -10,14 +10,16 @@ class BlochState:
 
     The lab field is the linearly polarized drive from the NMR reference:
 
-        B(t) = (2 * b_1 * cos(w_L * t + rf_phase), 0, b_z),   w_L = gamma * b_z
+        B(t) = (b_1 * cos(Phi(t)), 0, b_z),   Phi(t) = frame_phase + rf_phase
 
-    and the Bloch vector obeys `dv/dt = gamma * v x B(t)`.
+    where `frame_phase` accumulates `gamma * b_z * dt`, and the Bloch vector obeys
+    `dv/dt = gamma * v x B(t)`.
 
     With `rwa` on, the evolution uses the rotating-wave solution: in the frame rotating at the
-    Larmor frequency, the drive becomes the static field `b_1 * (cos rf_phase, sin rf_phase, 0)`,
-    so the state rotates about that axis at the Rabi frequency `gamma * b_1`. That solution is
-    exact for the rotating-wave model and works for any `dt`.
+    Larmor frequency, the drive becomes the static field
+    `(b_1 / 2) * (cos rf_phase, -sin rf_phase, 0)`, so the state rotates about that axis at the
+    Rabi frequency `gamma * b_1 / 2`. That solution is exact for the rotating-wave model and
+    works for any `dt`.
 
     With `rwa` off, the full time-dependent model is integrated with fourth-order Runge-Kutta.
     It has no elementary closed form (the linearly driven two-level system reduces to a
@@ -103,13 +105,13 @@ class BlochState:
         self.frame_phase = 0.0
 
     def _advanceRwa(self, dt: float) -> None:
-        """Apply one exact rotating-wave rotation of angle `gamma * b_1 * dt`."""
+        """Apply one exact rotating-wave rotation of angle `(gamma * b_1 / 2) * dt`."""
         larmor_rate = self.gamma * self.b_z
-        rabi_rate = self.gamma * self.b_1
+        rabi_rate = 0.5 * self.gamma * self.b_1
 
         vector = self._rotateZ(self.getVector(), self.frame_phase)
         if rabi_rate != 0.0:
-            axis = (math.cos(self.rf_phase), math.sin(self.rf_phase), 0.0)
+            axis = (math.cos(self.rf_phase), -math.sin(self.rf_phase), 0.0)
             vector = self._rotateAboutAxis(vector, axis, -rabi_rate * dt)
 
         self.frame_phase += larmor_rate * dt
@@ -120,7 +122,8 @@ class BlochState:
 
     def _advanceFull(self, dt: float) -> None:
         """Integrate the full time-dependent model with equal RK4 substeps."""
-        max_rate = abs(self.gamma) * (abs(self.b_z) + 2.0 * abs(self.b_1))
+        larmor_rate = self.gamma * self.b_z
+        max_rate = abs(self.gamma) * (abs(self.b_z) + abs(self.b_1))
         if max_rate == 0.0:
             self.lab_time += dt
             return
@@ -128,21 +131,23 @@ class BlochState:
         max_step = 2.0 * math.pi / (self.integration_steps_per_period * max_rate)
         step_count = max(1, math.ceil(dt / max_step))
         step = dt / step_count
+        phase_step = larmor_rate * step
 
         vector = self.getVector()
-        time = self.lab_time
+        phase = self.frame_phase
         for _ in range(step_count):
-            vector = self._rk4(vector, time, step)
-            time += step
+            vector = self._rk4(vector, phase, step, phase_step)
+            phase += phase_step
 
         self._setFromVector(vector)
-        self.lab_time = time
-        self.frame_phase += self.gamma * self.b_z * dt
+        self.lab_time += dt
+        self.frame_phase = phase
 
     def _advanceStaticField(self, dt: float) -> None:
         """Rotate exactly about the field when the carrier frequency is zero."""
-        field = (2.0 * self.b_1 * math.cos(self.rf_phase), 0.0, 0.0)
-        magnitude = math.sqrt(sum(component * component for component in field))
+        field_scalar = self.b_1 * math.cos(self.frame_phase + self.rf_phase)
+        field = (field_scalar, 0.0, 0.0)
+        magnitude = abs(field_scalar)
         if magnitude == 0.0 or self.gamma == 0.0:
             self.lab_time += dt
             return
@@ -156,16 +161,18 @@ class BlochState:
     def _rk4(
         self,
         vector: tuple[float, float, float],
-        time: float,
+        phase: float,
         step: float,
+        phase_step: float,
     ) -> tuple[float, float, float]:
-        """Take one renormalized fourth-order Runge-Kutta step."""
+        """Take one renormalized fourth-order Runge-Kutta step at a carrier phase."""
         half_step = 0.5 * step
+        half_phase_step = 0.5 * phase_step
 
-        k1 = self._fieldDerivative(vector, time)
-        k2 = self._fieldDerivative(_addScaled(vector, k1, half_step), time + half_step)
-        k3 = self._fieldDerivative(_addScaled(vector, k2, half_step), time + half_step)
-        k4 = self._fieldDerivative(_addScaled(vector, k3, step), time + step)
+        k1 = self._fieldDerivative(vector, phase)
+        k2 = self._fieldDerivative(_addScaled(vector, k1, half_step), phase + half_phase_step)
+        k3 = self._fieldDerivative(_addScaled(vector, k2, half_step), phase + half_phase_step)
+        k4 = self._fieldDerivative(_addScaled(vector, k3, step), phase + phase_step)
 
         combined = tuple(
             k1[index] + 2.0 * k2[index] + 2.0 * k3[index] + k4[index] for index in range(3)
@@ -176,10 +183,10 @@ class BlochState:
     def _fieldDerivative(
         self,
         vector: tuple[float, float, float],
-        time: float,
+        phase: float,
     ) -> tuple[float, float, float]:
-        """Return `gamma * v x B(t)` for the current field settings."""
-        field_x = 2.0 * self.b_1 * math.cos(self.gamma * self.b_z * time + self.rf_phase)
+        """Return `gamma * v x B(t)` at the accumulated carrier phase."""
+        field_x = self.b_1 * math.cos(phase + self.rf_phase)
         field_z = self.b_z
         x, y, z = vector
         return (
@@ -253,5 +260,5 @@ def _normalize(vector: tuple[float, float, float]) -> tuple[float, float, float]
     """Return a unit vector, falling back to +z when the input is degenerate."""
     length = math.sqrt(vector[0] ** 2 + vector[1] ** 2 + vector[2] ** 2)
     if length == 0.0:
-        return (0.0, 0.0, 1.0)
-    return (vector[0] / length, vector[1] / length, vector[2] / length)
+        return 0.0, 0.0, 1.0
+    return vector[0] / length, vector[1] / length, vector[2] / length

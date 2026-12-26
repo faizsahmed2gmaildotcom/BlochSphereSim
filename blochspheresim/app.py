@@ -50,9 +50,11 @@ class App:
         self._camera = Camera(self._config.controls)
         self._state = self._createState(self._config)
         self._trails = TrailRecorder(self._config.bloch_visuals)
-        self._field_arrows = FieldArrows(self._config.axis_arrow)
         self._labels = LabelSet()
         self._ui = UIManager(self._store, WINDOW_SIZE)
+        self._field_arrows = FieldArrows(
+            self._config.axis_arrow, *self._ui.field_arrow_bounds
+        )
 
         self._rotating = False
         self._middle_drag = False
@@ -73,7 +75,7 @@ class App:
                 dt_sim = min(dt_real, MAX_REAL_STEP) * self._config.engine.timespeed
 
                 self._trails.advance(self._state, dt_sim)
-                self._field_arrows.advance(self._state, dt_sim)
+                self._field_arrows.update(self._state)
                 self._handleEvents()
                 self._camera.orbit(dt_real)
                 self._ui.tick(dt_real)
@@ -152,7 +154,6 @@ class App:
         elif event.key == pygame.K_r:
             self._state.reset()
             self._trails.clear()
-            self._field_arrows.reset()
             self._camera.reset(self._config.controls)
 
         if event.key == pygame.K_LEFT:
@@ -205,6 +206,7 @@ class App:
             config.engine.rwa,
             physics.integration_steps_per_period,
         )
+        self._field_arrows.update(self._state)
 
         self._config = config
         self._printWarnings(config)

@@ -349,10 +349,20 @@ class UIManager:
             actions = tutorial_actions if menu_spec.name == "tutorials" else None
             menu = UIMenu(menu_spec, store, specs, actions)
             self.menus.append(menu)
+        self.field_arrow_bounds = self._readFieldArrowBounds()
         _cacheTooltipSurfaces(spec.description for spec in widget_specs)
 
         self._layout()
         self._updateTick()
+
+    def _readFieldArrowBounds(self) -> tuple[float, float]:
+        """Return the upper `b_z` and `b_1` slider bounds from the built widgets."""
+        limits: dict[str, float] = {}
+        for menu in self.menus:
+            for tool in menu.ui_tools:
+                if tool.config_id in ("physics.b_z", "physics.b_1"):
+                    limits[tool.config_id] = float(tool.widget._range_values[-1])
+        return limits["physics.b_z"], limits["physics.b_1"]
 
     def openTutorial(self, index: int) -> None:
         """Open one tutorial, closing any other."""

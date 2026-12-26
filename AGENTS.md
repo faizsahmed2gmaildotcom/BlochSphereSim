@@ -46,16 +46,18 @@ Follow `faiz-code-style`:
 
 ## Physics invariants
 
-- Lab field: `B(t) = (2*b_1*cos(w_L*t + rf_phase), 0, b_z)`, `w_L = gamma*b_z`;
+- Lab field: `B(t) = (b_1*cos(frame_phase + rf_phase), 0, b_z)`;
   motion `dv/dt = gamma * v x B(t)`.
 - `rwa: true` uses the exact rotating-wave rotation (compose `Rz(frame_phase)`, Rabi rotation about
-  `(cos rf_phase, sin rf_phase, 0)`, `Rz(-frame_phase)`). It must stay exact/composable for any `dt`.
-- `rwa: false` uses RK4 on the full model with equal substeps (`n = ceil(dt/h_max)`, `h = dt/n`) and
-  renormalizes every step. Keep the integrator in plain floats/tuples; numpy 3-vectors are ~100x
-  slower here.
-- `frame_phase` is accumulated, never recomputed from `w_L * lab_time`, so config edits stay
-  continuous.
-- `b_z == 0` always uses the exact static-field rotation, regardless of `rwa`.
+  `(cos rf_phase, -sin rf_phase, 0)` at rate `gamma*b_1/2`, `Rz(-frame_phase)`). It must stay
+  exact/composable for any `dt`.
+- `rwa: false` uses RK4 on the full model with equal substeps (`n = ceil(dt/h_max)`, `h = dt/n`),
+  advancing the accumulated carrier phase through the substeps, and renormalizes every step. Keep
+  the integrator in plain floats/tuples; numpy 3-vectors are ~100x slower here.
+- `frame_phase` is the single accumulated carrier phase `integral(gamma*b_z*dt)`, never recomputed
+  from `w_L * lab_time`, so config edits stay continuous.
+- `b_z == 0` always uses the exact static-field rotation about
+  `(b_1*cos(frame_phase + rf_phase), 0, 0)`, regardless of `rwa`, and freezes `frame_phase`.
 - `timespeed` scales `dt` in `App`, not in `BlochState`; Larmor and RF stay resonant.
 
 ## Config rules

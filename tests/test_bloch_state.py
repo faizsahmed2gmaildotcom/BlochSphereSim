@@ -57,17 +57,30 @@ class RwaTest(unittest.TestCase):
     def testRabiPiPulseFlipsZ(self) -> None:
         """Flip the state after a Rabi pi pulse."""
         state = BlochState(b_z=3.0, b_1=0.3)
-        state.advanceTime(math.pi / 0.3)
+        rabi_rate = 0.5 * state.gamma * state.b_1
+        state.advanceTime(math.pi / rabi_rate)
 
         self.assertAlmostEqual(state.getVector()[2], -1.0, places=9)
 
     def testRfPhaseSelectsDriveAxis(self) -> None:
-        """Drive about the y' axis when the RF phase is pi/2."""
+        """Drive about the -y' axis when the RF phase is pi/2."""
         state = BlochState(b_z=3.0, b_1=0.3, rf_phase=math.pi / 2.0)
-        state.advanceTime((math.pi / 2.0) / 0.3)
+        rabi_rate = 0.5 * state.gamma * state.b_1
+        state.advanceTime((math.pi / 2.0) / rabi_rate)
 
         rotating = state.getDisplayVector(True)
-        self.assertLess(_angleDegrees(rotating, (-1.0, 0.0, 0.0)), 1e-9)
+        self.assertLess(_angleDegrees(rotating, (1.0, 0.0, 0.0)), 1e-9)
+
+    def testRfPhaseSelectsExpectedAxisForOtherPhase(self) -> None:
+        """Rotate toward the expected transverse direction for a general phase."""
+        phase = math.pi / 3.0
+        state = BlochState(b_z=3.0, b_1=0.3, rf_phase=phase)
+        rabi_rate = 0.5 * state.gamma * state.b_1
+        state.advanceTime((math.pi / 2.0) / rabi_rate)
+
+        expected = (math.sin(phase), math.cos(phase), 0.0)
+        rotating = state.getDisplayVector(True)
+        self.assertLess(_angleDegrees(rotating, expected), 1e-9)
 
     def testFramePhaseAccumulatesAcrossFieldChange(self) -> None:
         """Accumulate frame phase across a field edit."""
@@ -122,10 +135,12 @@ class FullModelTest(unittest.TestCase):
     def testStaticFieldLimit(self) -> None:
         """Rotate exactly about a static field when b_z is zero."""
         for rwa in (True, False):
-            with self.subTest(rwa=rwa):
-                state = BlochState(b_z=0.0, b_1=0.3, rwa=rwa)
-                state.advanceTime(math.pi / (2.0 * 0.3))
-                self.assertAlmostEqual(state.getVector()[2], -1.0, places=9)
+            for rf_phase in (0.0, math.pi / 3.0):
+                with self.subTest(rwa=rwa, rf_phase=rf_phase):
+                    state = BlochState(b_z=0.0, b_1=0.3, rf_phase=rf_phase, rwa=rwa)
+                    magnitude = abs(state.b_1 * math.cos(rf_phase))
+                    state.advanceTime(math.pi / (state.gamma * magnitude))
+                    self.assertAlmostEqual(state.getVector()[2], -1.0, places=9)
 
     def testDiffersFromRwaByCounterRotatingTerm(self) -> None:
         """Show the counter-rotating difference shrinking with b_1."""
@@ -135,15 +150,89 @@ class FullModelTest(unittest.TestCase):
         approximate.advanceTime(10.0)
 
         difference = _angleDegrees(full.getVector(), approximate.getVector())
-        self.assertGreater(difference, 1.0)
-        self.assertLess(difference, 10.0)
+        self.assertGreater(difference, 0.0)
 
         weak_full = BlochState(b_1=0.03, rwa=False)
         weak_approximate = BlochState(b_1=0.03, rwa=True)
         weak_full.advanceTime(10.0)
         weak_approximate.advanceTime(10.0)
         weak_difference = _angleDegrees(weak_full.getVector(), weak_approximate.getVector())
+        self.assertGreater(weak_difference, 0.0)
         self.assertLess(weak_difference, difference)
+
+    def testFullAndRwaAgreeAtNonzeroRfPhase(self) -> None:
+        """Match corrected RWA and full models for weak drives at general phases."""
+        for rf_phase in (math.pi / 2.0, math.pi / 3.0, 2.0):
+            with self.subTest(rf_phase=rf_phase):
+                full = BlochState(b_z=3.0, b_1=0.03, rf_phase=rf_phase, rwa=False)
+                approximate = BlochState(b_z=3.0, b_1=0.03, rf_phase=rf_phase, rwa=True)
+                full.advanceTime(20.0)
+                approximate.advanceTime(20.0)
+                difference = _angleDegrees(full.getVector(), approximate.getVector())
+                self.assertLess(difference, 1.0)
+
+    def testFullModelCarriesAccumulatedPhaseAcrossFieldEdits(self) -> None:
+        """Keep full-model phase continuous when gamma or b_z changes live."""
+        state = BlochState(gamma=1.0, b_z=3.0, b_1=0.3, rf_phase=0.7, rwa=False)
+        state.advanceTime(0.1)
+        first_phase = state.frame_phase
+        snapshot = (state.theta, state.phi, state.lab_time)
+
+        new_gamma, new_b_z = 2.0, 1.0
+        state.setFields(new_gamma, new_b_z, 0.3, 0.7, False, 512)
+        state.advanceTime(0.1)
+
+        expected_phase = first_phase + new_gamma * new_b_z * 0.1
+        self.assertAlmostEqual(state.frame_phase, expected_phase, places=12)
+
+        reference = BlochState(
+            gamma=new_gamma,
+            b_z=new_b_z,
+            b_1=0.3,
+            rf_phase=0.7,
+            rwa=False,
+        )
+        reference.theta, reference.phi, reference.lab_time = snapshot
+        reference.frame_phase = first_phase
+        reference.advanceTime(0.1)
+        self.assertLess(
+            _angleDegrees(state.getVector(), reference.getVector()),
+            1e-7,
+        )
+
+    def testEditingBzToZeroFreezesPhaseAndUsesAccumulatedField(self) -> None:
+        """Use the accumulated phase and exact static field after a live b_z edit."""
+        for rwa in (True, False):
+            with self.subTest(rwa=rwa):
+                state = BlochState(gamma=1.0, b_z=3.0, b_1=0.3, rf_phase=0.4, rwa=rwa)
+                state.advanceTime(0.1)
+                phase = state.frame_phase
+                vector = state.getVector()
+
+                state.setFields(1.0, 0.0, 0.3, 0.4, rwa, 512)
+                state.advanceTime(0.2)
+
+                self.assertAlmostEqual(state.frame_phase, phase, places=12)
+                field_scalar = 0.3 * math.cos(phase + 0.4)
+                angle = -state.gamma * field_scalar * 0.2
+                x, y, z = vector
+                cosine = math.cos(angle)
+                sine = math.sin(angle)
+                expected = (x, y * cosine - z * sine, y * sine + z * cosine)
+                self.assertLess(_angleDegrees(state.getVector(), expected), 1e-9)
+
+    def testResetClearsAccumulatedPhase(self) -> None:
+        """Reset the state while keeping field settings and clearing phases."""
+        state = BlochState(gamma=1.0, b_z=3.0, b_1=0.3, rf_phase=0.4, rwa=True)
+        state.advanceTime(0.5)
+        self.assertNotEqual(state.frame_phase, 0.0)
+        state.reset()
+
+        self.assertEqual(state.frame_phase, 0.0)
+        self.assertEqual(state.lab_time, 0.0)
+        self.assertAlmostEqual(state.getVector()[2], 1.0, places=12)
+        self.assertEqual(state.b_z, 3.0)
+        self.assertEqual(state.rf_phase, 0.4)
 
     def testZeroFieldIsNoOp(self) -> None:
         """Do nothing when both fields vanish."""

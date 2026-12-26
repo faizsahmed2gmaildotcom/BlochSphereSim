@@ -13,13 +13,11 @@ bloch_visuals:
   trail_sample_interval: 0.0167   # simulated seconds between trail points; 0 durations disable
 
 axis_arrow:
-  animspeed: 0.5          # animation speed per field unit
-  count: 6                # arrows per axis; 12 total
-  min_thickness: 0.008    # sphere-radius units
-  max_thickness: 0.03
-  end_inset: 0.05         # fraction of sphere radius inwards from poles
-  fade_length: 0.15       # fraction of sphere radius for endpoint fade
-  center_opacity: 0.05    # minimum opacity inside the central fade region
+  b_z_length_multiplier: 1.0      # 0..1; scales the normalized z-field arrow
+  b_1_length_multiplier: 1.0      # 0..1; scales the normalized XY-field arrow
+  cylinder_thickness: 0.01        # cylinder radius in sphere-radius units
+  cone_thickness: 0.02            # cone base radius in sphere-radius units
+  cylinder_cone_ratio: 3.0        # cylinder length / cone length
 
 controls:
   pan_sensitivity: 5.0      # radians of orbit per pixel of middle-drag
@@ -31,8 +29,8 @@ controls:
 physics:
   gamma: 1.0                # gyromagnetic ratio, rad/s per field unit
   b_z: 3.0                  # static field along z
-  b_1: 0.3                  # RF amplitude; keep b_1 << b_z for rotating-wave accuracy
-  rf_phase: 0.0             # RF phase in radians; pi/2 drives about the y' axis
+  b_1: 0.3                  # RF field amplitude; RWA component is b_1/2
+  rf_phase: 0.0             # RF phase in radians; pi/2 drives about the -y' axis
   integration_steps_per_period: 512   # full model only; at least 16
   ref_frame: false
 

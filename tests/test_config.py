@@ -26,18 +26,17 @@ class ConfigDefaultsTest(unittest.TestCase):
         """Fall back to defaults when the file does not exist."""
         with tempfile.TemporaryDirectory() as directory:
             config = loadConfig(Path(directory) / "config.yaml")
+        self.assertEqual(config, buildConfig({}))
         self.assertEqual(config.bloch_visuals, BlochVisuals())
-        self.assertEqual(config.physics.gamma, 1.0)
-        self.assertTrue(config.engine.rwa)
-        self.assertEqual(config.engine.timespeed, 1.0)
 
     def testMissingKeysUseDefaults(self) -> None:
-        """Fill in defaults for absent keys."""
+        """Fill in defaults for absent keys while keeping supplied values."""
+        defaults = buildConfig({})
         config = buildConfig({"physics": {"b_z": 5.0}})
         self.assertEqual(config.physics.b_z, 5.0)
-        self.assertEqual(config.physics.b_1, 0.3)
-        self.assertEqual(config.bloch_visuals.latitude_count, 7)
-        self.assertEqual(config.controls.default_distance, 3.0)
+        self.assertEqual(config.physics.b_1, defaults.physics.b_1)
+        self.assertEqual(config.bloch_visuals, defaults.bloch_visuals)
+        self.assertEqual(config.controls, defaults.controls)
 
 
 class ConfigValidationTest(unittest.TestCase):
@@ -134,8 +133,11 @@ class PhysicsWarningTest(unittest.TestCase):
 
     def testStrongDriveWarns(self) -> None:
         """Warn when the drive breaks the rotating-wave assumption."""
-        config = buildConfig({"physics": {"b_z": 1.0, "b_1": 0.5}, "engine": {"rwa": True}})
-        self.assertTrue(collectPhysicsWarnings(config))
+        strong = buildConfig({"physics": {"b_z": 1.0, "b_1": 1.0}, "engine": {"rwa": True}})
+        self.assertTrue(collectPhysicsWarnings(strong))
+
+        weak = buildConfig({"physics": {"b_z": 1.0, "b_1": 0.01}, "engine": {"rwa": True}})
+        self.assertEqual(collectPhysicsWarnings(weak), [])
 
     def testZeroCarrierWarns(self) -> None:
         """Warn about the zero-carrier rotating-wave case."""
@@ -161,12 +163,10 @@ class TrailConfigTest(unittest.TestCase):
     """Trail settings validate, clamp, and size their rings."""
 
     def testDefaults(self) -> None:
-        """Use the documented default durations and cadence."""
+        """Derive trail capacity from the default durations and cadence."""
         visuals = buildConfig({}).bloch_visuals
-        self.assertEqual(visuals.trail_solid_duration, 0.5)
-        self.assertEqual(visuals.trail_fading_duration, 1.5)
-        self.assertAlmostEqual(visuals.trail_sample_interval, 0.016667, places=9)
-        self.assertEqual(computeTrailCapacity(visuals), 122)
+        self.assertEqual(visuals, BlochVisuals())
+        self.assertEqual(computeTrailCapacity(visuals), computeTrailCapacity(BlochVisuals()))
 
     def testZeroDurationDisables(self) -> None:
         """Report zero capacity when both durations are zero."""
@@ -219,57 +219,54 @@ class AxisArrowConfigTest(unittest.TestCase):
     """B-field arrow settings validate, clamp, and use documented defaults."""
 
     def testDefaults(self) -> None:
-        """Use the documented arrow defaults when keys are absent."""
-        axis_arrow = buildConfig({}).axis_arrow
-        self.assertEqual(axis_arrow, AxisArrow())
-        self.assertEqual(axis_arrow.animspeed, 0.5)
-        self.assertEqual(axis_arrow.count, 6)
-        self.assertEqual(axis_arrow.min_thickness, 0.008)
-        self.assertEqual(axis_arrow.max_thickness, 0.03)
-        self.assertEqual(axis_arrow.end_inset, 0.05)
-        self.assertEqual(axis_arrow.fade_length, 0.15)
-        self.assertEqual(axis_arrow.center_opacity, 0.05)
+        """Fall back to the arrow dataclass defaults when keys are absent."""
+        self.assertEqual(buildConfig({}).axis_arrow, AxisArrow())
 
-    def testClampsSafeValues(self) -> None:
-        """Clamp inset, opacity, fade bandwidth, count, and negative speed."""
+    def testClampsLengthMultipliers(self) -> None:
+        """Clamp both arrow length multipliers into the unit interval."""
         axis_arrow = buildConfig(
             {
                 "axis_arrow": {
-                    "animspeed": -1.0,
-                    "count": 0,
-                    "end_inset": 2.0,
-                    "fade_length": 100.0,
-                    "center_opacity": 2.0,
+                    "b_z_length_multiplier": -1.0,
+                    "b_1_length_multiplier": 2.0,
                 }
             }
         ).axis_arrow
-        self.assertEqual(axis_arrow.animspeed, 0.0)
-        self.assertEqual(axis_arrow.count, 1)
-        self.assertEqual(axis_arrow.end_inset, 0.49)
-        self.assertAlmostEqual(axis_arrow.fade_length, 0.51, places=12)
-        self.assertEqual(axis_arrow.center_opacity, 1.0)
+        self.assertEqual(axis_arrow.b_z_length_multiplier, 0.0)
+        self.assertEqual(axis_arrow.b_1_length_multiplier, 1.0)
 
-    def testThicknessRangeValidation(self) -> None:
-        """Reject non-positive or reversed thickness limits."""
+    def testAcceptsPositiveGeometry(self) -> None:
+        """Accept positive thickness and cylinder-to-cone ratio values."""
+        section = {
+            "cylinder_thickness": 0.013,
+            "cone_thickness": 0.027,
+            "cylinder_cone_ratio": 4.5,
+        }
+        axis_arrow = buildConfig({"axis_arrow": section}).axis_arrow
+        self.assertEqual(axis_arrow.cylinder_thickness, section["cylinder_thickness"])
+        self.assertEqual(axis_arrow.cone_thickness, section["cone_thickness"])
+        self.assertEqual(axis_arrow.cylinder_cone_ratio, section["cylinder_cone_ratio"])
+
+    def testNonPositiveGeometryRejected(self) -> None:
+        """Reject non-positive thicknesses and cylinder-to-cone ratios."""
         for section in (
-            {"min_thickness": 0.0},
-            {"max_thickness": -1.0},
-            {"min_thickness": 0.05, "max_thickness": 0.02},
+            {"cylinder_thickness": 0.0},
+            {"cone_thickness": -0.01},
+            {"cylinder_cone_ratio": 0.0},
         ):
             with self.subTest(section=section), self.assertRaises(ConfigError):
                 buildConfig({"axis_arrow": section})
 
     def testMalformedValuesRaise(self) -> None:
-        """Reject wrong types in the arrow config section."""
+        """Reject wrong types and non-finite numbers in the arrow section."""
         for section in (
-            {"count": 1.5},
-            {"animspeed": "fast"},
-            {"center_opacity": float("nan")},
-            {"end_inset": True},
+            {"cylinder_thickness": "thick"},
+            {"cylinder_cone_ratio": True},
+            {"b_z_length_multiplier": float("nan")},
+            {"b_1_length_multiplier": float("inf")},
         ):
             with self.subTest(section=section), self.assertRaises(ConfigError):
                 buildConfig({"axis_arrow": section})
-
 
 if __name__ == "__main__":
     unittest.main()

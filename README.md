@@ -42,17 +42,21 @@ root, or copy `config.yaml` next to where you launch it.
 The lab field is the linearly polarized drive
 
 ```
-B(t) = ( 2 * b_1 * cos(w_L * t + rf_phase), 0, b_z ),    w_L = gamma * b_z
+B(t) = ( b_1 * cos(frame_phase + rf_phase), 0, b_z )
 ```
 
-and the Bloch vector follows `dv/dt = gamma * v x B(t)`.
+where `frame_phase` accumulates `gamma * b_z * dt`, and the Bloch vector follows
+`dv/dt = gamma * v x B(t)`.
 
 - **`rwa: true`** (default): the drive is solved in the frame rotating at the Larmor frequency,
-  where it becomes the static field `b_1 * (cos rf_phase, sin rf_phase, 0)`. The state rotates about
-  that axis at the Rabi frequency `gamma * b_1`. This solution is exact for the rotating-wave model
-  for any frame time step, so simulation speed does not affect accuracy.
+  where it becomes the static field `(b_1 / 2) * (cos rf_phase, -sin rf_phase, 0)`. The state
+  rotates about that axis at the Rabi frequency `gamma * b_1 / 2`. This solution is exact for the
+  rotating-wave model for any frame time step, so simulation speed does not affect accuracy.
 - **`rwa: false`**: the full linearly driven model is integrated with fourth-order Runge-Kutta and
   renormalized every step. See the [RK4 heuristic](research/rk4-heuristic.md) for more.
+- When `b_z = 0` the drive is static and both modes rotate exactly about
+  `(b_1 * cos(frame_phase + rf_phase), 0, 0)`. Accumulated `frame_phase` keeps field edits
+  continuous in both models.
 
 ## Troubleshooting
 

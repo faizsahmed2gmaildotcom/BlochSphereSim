@@ -66,10 +66,15 @@ MENU_BY_NAME = {menu.name: menu for menu in UI_MENUS}
 
 
 def loadInteractiveConfigs(
-    store: ConfigStore,
+    store: ConfigStore | None = None,
     path: Path = INTERACTIVE_CONFIG_PATH,
 ) -> list[ConfigWidgetSpec]:
-    """Load and validate every widget entry, aggregating all errors."""
+    """Load and validate every widget entry, aggregating all errors. Cache specs."""
+    if store is None:
+        if hasattr(loadInteractiveConfigs, "specs"):
+            return getattr(loadInteractiveConfigs, "specs")
+        raise TypeError(f"Run '{loadInteractiveConfigs.__name__}' with 'store' at least once.")
+
     raw = _readJsonList(path, "interactive-configs.json")
     errors: list[str] = []
     specs: list[ConfigWidgetSpec] = []
@@ -90,6 +95,7 @@ def loadInteractiveConfigs(
 
     if errors:
         raise SpecError("invalid interactive-configs.json:\n" + "\n".join(errors))
+    setattr(loadInteractiveConfigs, "specs", specs)
     return specs
 
 

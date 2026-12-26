@@ -36,7 +36,6 @@ LABEL_MARGIN = 4
 TRAIL_THICKNESS = 2.0
 FIELD_ARROW_Z_COLOR = (0.35, 0.65, 1.0)
 FIELD_ARROW_RF_COLOR = (0.80, 0.45, 0.95)
-CYLINDER_CONE_RATIO = 3.0
 ARROW_SEGMENTS = 16
 
 LINE_VERTEX_SHADER = """
@@ -475,37 +474,58 @@ class Renderer:
         return vertices
 
     def _appendArrowVertices(self, vertices: list[float], arrow: FieldArrow) -> None:
-        """Append one arrow's cylinder shaft, cone head, and tail cap."""
+        """Append one arrow's cylinder shaft, cone head, and end caps."""
         direction = arrow.axis
         center = arrow.center
-        radius = arrow.radius
+        cylinder_radius = arrow.cylinder_thickness
+        cone_radius = arrow.cone_thickness
+        ratio = arrow.cylinder_cone_ratio
         length = arrow.length
         u_axis, v_axis = _perpendicularBasis(direction)
-        tail_length = length * CYLINDER_CONE_RATIO / (CYLINDER_CONE_RATIO + 1.0)
+        tail_length = length * ratio / (ratio + 1.0)
         z_tail = -length / 2.0
         z_shoulder = z_tail + tail_length
         z_tip = z_tail + length
+        cap_radius = max(cylinder_radius, cone_radius)
         color = FIELD_ARROW_Z_COLOR if arrow.family == "z" else FIELD_ARROW_RF_COLOR
         rgba = (*color, arrow.alpha)
 
         tail_center = _axisPoint(center, direction, z_tail)
+        shoulder_center = _axisPoint(center, direction, z_shoulder)
         apex = _axisPoint(center, direction, z_tip)
         for segment in range(ARROW_SEGMENTS):
             first = 2.0 * math.pi * segment / ARROW_SEGMENTS
             second = 2.0 * math.pi * (segment + 1) / ARROW_SEGMENTS
-            tail_first = _ringPoint(center, direction, u_axis, v_axis, z_tail, first, radius)
-            tail_second = _ringPoint(center, direction, u_axis, v_axis, z_tail, second, radius)
+            tail_first = _ringPoint(
+                center, direction, u_axis, v_axis, z_tail, first, cylinder_radius
+            )
+            tail_second = _ringPoint(
+                center, direction, u_axis, v_axis, z_tail, second, cylinder_radius
+            )
             shoulder_first = _ringPoint(
-                center, direction, u_axis, v_axis, z_shoulder, first, radius
+                center, direction, u_axis, v_axis, z_shoulder, first, cylinder_radius
             )
             shoulder_second = _ringPoint(
-                center, direction, u_axis, v_axis, z_shoulder, second, radius
+                center, direction, u_axis, v_axis, z_shoulder, second, cylinder_radius
+            )
+            cone_first = _ringPoint(
+                center, direction, u_axis, v_axis, z_shoulder, first, cone_radius
+            )
+            cone_second = _ringPoint(
+                center, direction, u_axis, v_axis, z_shoulder, second, cone_radius
+            )
+            cap_first = _ringPoint(
+                center, direction, u_axis, v_axis, z_shoulder, first, cap_radius
+            )
+            cap_second = _ringPoint(
+                center, direction, u_axis, v_axis, z_shoulder, second, cap_radius
             )
 
             self._appendTriangle(vertices, tail_first, tail_second, shoulder_second, rgba)
             self._appendTriangle(vertices, tail_first, shoulder_second, shoulder_first, rgba)
-            self._appendTriangle(vertices, shoulder_first, shoulder_second, apex, rgba)
+            self._appendTriangle(vertices, cone_first, cone_second, apex, rgba)
             self._appendTriangle(vertices, tail_center, tail_second, tail_first, rgba)
+            self._appendTriangle(vertices, shoulder_center, cap_second, cap_first, rgba)
 
     def _appendTriangle(
         self,
@@ -736,8 +756,8 @@ def _normalize(vector: tuple[float, float, float]) -> tuple[float, float, float]
     """Return a unit vector, falling back to +z for a zero vector."""
     length = math.sqrt(vector[0] ** 2 + vector[1] ** 2 + vector[2] ** 2)
     if length == 0.0:
-        return (0.0, 0.0, 1.0)
-    return (vector[0] / length, vector[1] / length, vector[2] / length)
+        return 0.0, 0.0, 1.0
+    return vector[0] / length, vector[1] / length, vector[2] / length
 
 
 def _axisPoint(

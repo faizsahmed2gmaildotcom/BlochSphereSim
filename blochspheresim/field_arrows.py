@@ -1,4 +1,4 @@
-"""Animated B-field arrow state for the lab and rotating reference frames."""
+"""Normalized B-field arrow state for the lab and rotating reference frames."""
 
 from __future__ import annotations
 
@@ -8,11 +8,8 @@ import math
 from .bloch_state import BlochState
 from .config import AxisArrow
 
-ARROW_OPACITY = 0.25
-CENTER_FADE_RADIUS_SCALE = 1.25
-THICKNESS_PER_SQRT_FIELD = 0.01
-SPHERE_RADIUS = 1.0
-FAMILIES = ("z", "rf")
+ARROW_OPACITY = 0.67
+FAMILIES = ("z", "xy")
 FRAMES = ("lab", "rotating")
 
 
@@ -23,183 +20,118 @@ class FieldArrow:
     family: str
     center: tuple[float, float, float]
     axis: tuple[float, float, float]
-    radius: float
     length: float
+    cylinder_thickness: float
+    cone_thickness: float
+    cylinder_cone_ratio: float
     alpha: float
 
 
 class FieldArrows:
-    """Advance and lay out the B-field arrows in both reference frames."""
+    """Lay out the Z and combined XY B-field arrows in both reference frames."""
 
-    def __init__(self, config: AxisArrow) -> None:
-        """Store the arrow settings and start both frames with centered arrows."""
+    def __init__(
+        self,
+        config: AxisArrow,
+        b_z_limit: float,
+        b_1_limit: float,
+    ) -> None:
+        """Store arrow settings and the upper field bounds used for normalization."""
         self._config = config
-        self._phases: dict[str, dict[str, float]] = {}
-        self._fields: dict[str, dict[str, tuple[tuple[float, float, float], float]]] = {}
-        for frame in FRAMES:
-            self._fields[frame] = {
-                "z": ((0.0, 0.0, 1.0), 0.0),
-                "rf": ((1.0, 0.0, 0.0), 0.0),
-            }
-        self.reset()
-
-    def reset(self) -> None:
-        """Return every arrow family to its centered starting phase."""
-        phase = self._period() / 2.0
-        self._phases = {
-            frame: {family: phase for family in FAMILIES}
+        self._b_z_limit = float(b_z_limit)
+        self._b_1_limit = float(b_1_limit)
+        self._vectors: dict[str, dict[str, tuple[float, float, float]]] = {
+            frame: {"z": (0.0, 0.0, 0.0), "xy": (0.0, 0.0, 0.0)}
             for frame in FRAMES
         }
 
     def applyConfig(self, config: AxisArrow) -> None:
-        """Adopt new settings while preserving each family's current phase."""
+        """Adopt new arrow settings for subsequent vector updates and draws."""
         self._config = config
-        span = self._span()
-        for frame in FRAMES:
-            for family in FAMILIES:
-                self._phases[frame][family] %= span
 
-    def advance(self, state: BlochState, dt_sim: float) -> None:
-        """Refresh field vectors and advance phases by field magnitude times `dt_sim`."""
-        for frame in FRAMES:
-            for family in FAMILIES:
-                axis, scalar = self._field(frame, family, state)
-                self._fields[frame][family] = (axis, scalar)
-                if dt_sim > 0.0 and math.isfinite(dt_sim):
-                    self._phases[frame][family] += scalar * self._config.animspeed * dt_sim
-                    self._phases[frame][family] %= self._span()
+    def update(self, state: BlochState) -> None:
+        """Refresh the field vectors for both reference frames from `state`."""
+        z_vector = (0.0, 0.0, state.b_z)
+        lab_xy = self._labXyVector(state)
+        rotating_xy = self._rotatingXyVector(state, lab_xy)
+        self._vectors["lab"] = {"z": z_vector, "xy": lab_xy}
+        self._vectors["rotating"] = {"z": z_vector, "xy": rotating_xy}
 
     def getArrows(self, rotating: bool) -> list[FieldArrow]:
-        """Return the current arrows for the selected reference frame."""
+        """Return the current Z and XY arrows for the selected reference frame."""
         frame = "rotating" if rotating else "lab"
+        vectors = self._vectors[frame]
         arrows: list[FieldArrow] = []
-        for family in FAMILIES:
-            arrows.extend(self._familyArrows(frame, family))
+        for family, limit, multiplier in (
+            ("z", self._b_z_limit, self._config.b_z_length_multiplier),
+            ("xy", self._b_1_limit, self._config.b_1_length_multiplier),
+        ):
+            arrow = self._buildArrow(family, vectors[family], limit, multiplier)
+            if arrow is not None:
+                arrows.append(arrow)
         return arrows
 
-    def _familyArrows(self, frame: str, family: str) -> list[FieldArrow]:
-        """Build all arrows for one frame and field family."""
-        axis, scalar = self._fields[frame][family]
-        if scalar == 0.0:
-            return []
+    @staticmethod
+    def _labXyVector(state: BlochState) -> tuple[float, float, float]:
+        """Return the instantaneous lab-frame XY field along the x axis."""
+        scalar = state.b_1 * math.cos(state.frame_phase + state.rf_phase)
+        return scalar, 0.0, 0.0
 
-        magnitude = abs(scalar)
-        direction = _scaledAxis(axis, 1.0 if scalar > 0.0 else -1.0)
-        radius = self._thickness(magnitude)
-        length = self._length()
-        period = self._period()
-        span = self._span()
-        phase = self._phases[frame][family]
-
-        arrows: list[FieldArrow] = []
-        for index in range(self._config.count):
-            coordinate = _wrap(phase + index * period, span) - span / 2.0
-            endpointAlpha = self._endpointAlpha(coordinate)
-            alpha = endpointAlpha * self._centerAlpha(abs(coordinate), length)
-            center = tuple(axis[component] * coordinate for component in range(3))
-            arrows.append(
-                FieldArrow(
-                    family=family,
-                    center=center,
-                    axis=direction,
-                    radius=radius,
-                    length=length,
-                    alpha=alpha,
-                )
-            )
-        return arrows
-
-    def _field(
-        self,
-        frame: str,
-        family: str,
+    @staticmethod
+    def _rotatingXyVector(
         state: BlochState,
-    ) -> tuple[tuple[float, float, float], float]:
-        """Return the canonical unit axis and signed field scalar for one family."""
-        if family == "z":
-            return (0.0, 0.0, 1.0), state.b_z
-
-        if frame == "lab":
-            return (1.0, 0.0, 0.0), self._labRfScalar(state)
-
-        if state.rwa:
+        lab_xy: tuple[float, float, float],
+    ) -> tuple[float, float, float]:
+        """Return the rotating-frame XY field, doubling the RWA amplitude for display."""
+        if state.rwa and state.b_z != 0.0:
             return (
-                (math.cos(state.rf_phase), math.sin(state.rf_phase), 0.0),
-                state.b_1,
+                state.b_1 * math.cos(state.rf_phase),
+                -state.b_1 * math.sin(state.rf_phase),
+                0.0,
             )
 
+        scalar = lab_xy[0]
         return (
-            (math.cos(state.frame_phase), -math.sin(state.frame_phase), 0.0),
-            self._labRfScalar(state),
+            scalar * math.cos(state.frame_phase),
+            scalar * math.sin(state.frame_phase),
+            0.0,
         )
 
-    def _labRfScalar(self, state: BlochState) -> float:
-        """Return the instantaneous lab-frame RF field component along x."""
-        return (
-            2.0
-            * state.b_1
-            * math.cos(state.gamma * state.b_z * state.lab_time + state.rf_phase)
+    def _buildArrow(
+        self,
+        family: str,
+        vector: tuple[float, float, float],
+        limit: float,
+        multiplier: float,
+    ) -> FieldArrow | None:
+        """Normalize one field vector into an origin-anchored arrow, or hide it."""
+        magnitude = math.sqrt(
+            vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]
         )
+        if magnitude == 0.0:
+            return None
 
-    def _thickness(self, magnitude: float) -> float:
-        """Scale arrow radius with the square root of field magnitude."""
-        radius = THICKNESS_PER_SQRT_FIELD * math.sqrt(magnitude)
-        return max(
-            self._config.min_thickness,
-            min(self._config.max_thickness, radius),
+        length = min(1.0, magnitude / limit) * multiplier
+        if length == 0.0:
+            return None
+
+        axis = (
+            vector[0] / magnitude,
+            vector[1] / magnitude,
+            vector[2] / magnitude,
         )
-
-    def _endpointAlpha(self, coordinate: float) -> float:
-        """Fade linearly to zero near the ends of the usable axis."""
-        distance = abs(coordinate)
-        span = self._span()
-        limit = span / 2.0
-        if distance >= limit:
-            return 0.0
-
-        fade = self._config.fade_length
-        if fade <= 0.0 or distance <= limit - fade:
-            return 1.0
-
-        return (limit - distance) / fade
-
-    def _centerAlpha(self, radius: float, length: float) -> float:
-        """Fade from base opacity to the center floor near the sphere origin."""
-        inner = length
-        outer = length * CENTER_FADE_RADIUS_SCALE
-        if radius <= inner:
-            return self._config.center_opacity
-        if radius >= outer:
-            return ARROW_OPACITY
-
-        fraction = (radius - inner) / (outer - inner)
-        return self._config.center_opacity + (ARROW_OPACITY - self._config.center_opacity) * fraction
-
-    def _span(self) -> float:
-        """Return the canonical axis length inside the configured endpoint inset."""
-        return 2.0 * SPHERE_RADIUS * (1.0 - self._config.end_inset)
-
-    def _length(self) -> float:
-        """Return one arrow length so gaps match arrow lengths."""
-        return self._span() / (2.0 * self._config.count)
-
-    def _period(self) -> float:
-        """Return the center-to-center spacing of neighboring arrows."""
-        return 2.0 * self._length()
-
-
-def _scaledAxis(
-    axis: tuple[float, float, float],
-    scale: float,
-) -> tuple[float, float, float]:
-    """Return a unit axis multiplied by a scalar sign."""
-    return (
-        axis[0] * scale,
-        axis[1] * scale,
-        axis[2] * scale,
-    )
-
-
-def _wrap(value: float, span: float) -> float:
-    """Wrap a value into the half-open interval `[0, span)`."""
-    return value % span
+        center = (
+            axis[0] * length / 2.0,
+            axis[1] * length / 2.0,
+            axis[2] * length / 2.0,
+        )
+        return FieldArrow(
+            family=family,
+            center=center,
+            axis=axis,
+            length=length,
+            cylinder_thickness=self._config.cylinder_thickness,
+            cone_thickness=self._config.cone_thickness,
+            cylinder_cone_ratio=self._config.cylinder_cone_ratio,
+            alpha=ARROW_OPACITY,
+        )

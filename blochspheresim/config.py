@@ -40,15 +40,13 @@ class BlochVisuals:
 
 @dataclass
 class AxisArrow:
-    """B-field arrow animation, layout, fade, and thickness settings."""
+    """B-field arrow length multipliers and cylinder/cone geometry settings."""
 
-    animspeed: float = 0.5
-    count: int = 6
-    min_thickness: float = 0.008
-    max_thickness: float = 0.03
-    end_inset: float = 0.05
-    fade_length: float = 0.15
-    center_opacity: float = 0.05
+    b_z_length_multiplier: float = 1.0
+    b_1_length_multiplier: float = 1.0
+    cylinder_thickness: float = 0.01
+    cone_thickness: float = 0.02
+    cylinder_cone_ratio: float = 3.0
 
 
 @dataclass
@@ -152,9 +150,9 @@ def collectPhysicsWarnings(config: Config) -> list[str]:
         warnings.append(
             "engine.rwa is on with b_z = 0; using the exact static-field rotation instead"
         )
-    elif engine.rwa and abs(physics.b_1) > 0.25 * abs(physics.b_z):
+    elif engine.rwa and abs(physics.b_1) > 0.5 * abs(physics.b_z):
         warnings.append(
-            "physics.b_1 exceeds 0.25 * |physics.b_z|; rotating-wave accuracy is degraded"
+            "physics.b_1 exceeds 0.5 * |physics.b_z|; rotating-wave accuracy is degraded"
         )
 
     if not engine.rwa:
@@ -226,32 +224,32 @@ def _clampTrailInterval(total: float, interval: float) -> float:
 def _buildAxisArrow(section: dict[str, Any]) -> AxisArrow:
     """Validate and clamp the `axis_arrow` section."""
     defaults = AxisArrow()
-    min_thickness = _readFloat(section, "min_thickness", defaults.min_thickness)
-    max_thickness = _readFloat(section, "max_thickness", defaults.max_thickness)
-    if min_thickness <= 0.0 or max_thickness <= 0.0:
-        raise ConfigError("axis_arrow thickness limits must be greater than zero")
-    if max_thickness < min_thickness:
-        raise ConfigError("axis_arrow max_thickness must be at least min_thickness")
-
-    end_inset = _clamp(_readFloat(section, "end_inset", defaults.end_inset), 0.0, 0.49)
-    fade_limit = 1.0 - end_inset
-    fade_length = _clamp(
-        _readFloat(section, "fade_length", defaults.fade_length),
-        0.0,
-        fade_limit,
+    cylinder_thickness = _readFloat(section, "cylinder_thickness", defaults.cylinder_thickness)
+    cone_thickness = _readFloat(section, "cone_thickness", defaults.cone_thickness)
+    cylinder_cone_ratio = _readFloat(
+        section, "cylinder_cone_ratio", defaults.cylinder_cone_ratio
     )
+    if cylinder_thickness <= 0.0:
+        raise ConfigError("axis_arrow cylinder_thickness must be greater than zero")
+    if cone_thickness <= 0.0:
+        raise ConfigError("axis_arrow cone_thickness must be greater than zero")
+    if cylinder_cone_ratio <= 0.0:
+        raise ConfigError("axis_arrow cylinder_cone_ratio must be greater than zero")
+
     return AxisArrow(
-        animspeed=max(0.0, _readFloat(section, "animspeed", defaults.animspeed)),
-        count=max(1, _readInt(section, "count", defaults.count)),
-        min_thickness=min_thickness,
-        max_thickness=max_thickness,
-        end_inset=end_inset,
-        fade_length=fade_length,
-        center_opacity=_clamp(
-            _readFloat(section, "center_opacity", defaults.center_opacity),
+        b_z_length_multiplier=_clamp(
+            _readFloat(section, "b_z_length_multiplier", defaults.b_z_length_multiplier),
             0.0,
             1.0,
         ),
+        b_1_length_multiplier=_clamp(
+            _readFloat(section, "b_1_length_multiplier", defaults.b_1_length_multiplier),
+            0.0,
+            1.0,
+        ),
+        cylinder_thickness=cylinder_thickness,
+        cone_thickness=cone_thickness,
+        cylinder_cone_ratio=cylinder_cone_ratio,
     )
 
 
@@ -317,7 +315,7 @@ def _buildTutorials(section: dict[str, Any]) -> Tutorials:
 
 def _estimateStepRate(physics: Physics) -> float:
     """Estimate RK4 steps per simulated second for the configured fields."""
-    angular_rate = abs(physics.gamma) * (abs(physics.b_z) + 2.0 * abs(physics.b_1))
+    angular_rate = abs(physics.gamma) * (abs(physics.b_z) + abs(physics.b_1))
     return physics.integration_steps_per_period * angular_rate / (2.0 * math.pi)
 
 
