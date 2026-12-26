@@ -67,7 +67,7 @@ class UIMenu:
         self.collapsed = True
         self.progress = 0.0
         self.target = 0.0
-        self.ui_tools: list[ConfigWidget] = []
+        self.ui_tools: dict[str, ConfigWidget] = {}
         self.header_rect = pygame.Rect(0, 0, 0, 0)
         self.body_rect = pygame.Rect(0, 0, 0, 0)
         self.body_full_height = UI_HEADER_HEIGHT
@@ -97,7 +97,7 @@ class UIMenu:
 
     def applyToMenu(self, store: ConfigStore) -> None:
         """Sync every bound widget from the config store."""
-        for tool in self.ui_tools:
+        for tool in self.ui_tools.values():
             tool.syncFromStore(store)
 
     def layout(self, window_size: tuple[int, int]) -> None:
@@ -200,7 +200,7 @@ class UIMenu:
     def widgetAt(self, position: tuple[int, int]) -> ConfigWidget | None:
         """Return the first bound widget containing a point."""
         if self.body_rect.collidepoint(position):
-            for tool in self.ui_tools:
+            for tool in self.ui_tools.values():
                 if tool.contains(position):
                     return tool
         return None
@@ -255,7 +255,8 @@ class UIMenu:
         )
 
         for spec in widget_specs:
-            self.ui_tools.append(self._addConfigWidget(menu, spec, store))
+            tool = self._addConfigWidget(menu, spec, store)
+            self.ui_tools[tool.spec.config_id] = tool
 
         for spec, callback in tutorials:
             menu.add.button(spec.display_name, callback)
@@ -308,10 +309,9 @@ class UIMenu:
     def _onWidgetChange(self, config_id: str, value: Any) -> None:
         """Write a widget change into the shared config store."""
         self._store.set(config_id, value)
-        for tool in self.ui_tools:
-            if tool.spec.config_id == config_id:
-                tool.refreshTitle(self._store.get(config_id))
-                break
+        tool = self.ui_tools.get(config_id)
+        if tool is not None:
+            tool.refreshTitle(self._store.get(config_id))
         if self._on_config_change is not None:
             self._on_config_change(config_id)
 
@@ -342,8 +342,7 @@ class UIManager:
         self.tutorials = [Tutorial(spec) for spec in tutorial_specs]
         self.active_tutorial: Tutorial | None = None
 
-        self.menus: list[UIMenu] = []
-        self._config_tools: dict[str, ConfigWidget] = {}
+        self.menus: dict[str, UIMenu] = {}
         tutorial_actions = [
             (spec, partial(self.openTutorial, index))
             for index, spec in enumerate(tutorial_specs)
@@ -358,9 +357,7 @@ class UIManager:
                 actions,
                 on_config_change=self._onConfigChange,
             )
-            self.menus.append(menu)
-            for tool in menu.ui_tools:
-                self._config_tools[tool.spec.config_id] = tool
+            self.menus[menu_spec.name] = menu
         self.field_arrow_bounds = self._readFieldArrowBounds()
         self._refreshB1Limit()
         _cacheTooltipSurfaces(spec.description for spec in widget_specs)
@@ -370,9 +367,10 @@ class UIManager:
 
     def _readFieldArrowBounds(self) -> tuple[float, float]:
         """Return the static upper `b_z` and `b_1` bounds from the widget specs."""
+        tools = self.menus["physics"].ui_tools
         return (
-            float(self._config_tools["physics.b_z"].spec.valid_values[-1]),
-            float(self._config_tools["physics.b_1"].spec.valid_values[-1]),
+            float(tools["physics.b_z"].spec.valid_values[-1]),
+            float(tools["physics.b_1"].spec.valid_values[-1]),
         )
 
     def _onConfigChange(self, config_id: str) -> None:
@@ -382,7 +380,7 @@ class UIManager:
 
     def _refreshB1Limit(self) -> None:
         """Apply the B1 slider cap derived from the current B_z and ratio."""
-        tool = self._config_tools["physics.b_1"]
+        tool = self.menus["physics"].ui_tools["physics.b_1"]
         base_upper = float(tool.spec.valid_values[-1])
         b_z = float(self.store.get("physics.b_z"))
         ratio = float(self.store.get("physics.b_1_max_ratio"))
@@ -390,7 +388,9 @@ class UIManager:
 
     def setLimit(self, config_id: str, upper: float) -> None:
         """Update one slider's live upper bound and clamp its value immediately."""
-        tool = self._config_tools.get(config_id)
+        section = config_id.split(".", 1)[0]
+        menu = self.menus.get(section)
+        tool = menu.ui_tools.get(config_id) if menu is not None else None
         if tool is None or tool.spec.widget != "RangeSlider" or len(tool.spec.valid_values) != 2:
             raise ConfigError(f"unknown continuous slider config '{config_id}'")
         tool.setUpperLimit(upper)
@@ -543,7 +543,7 @@ class UIManager:
         events = self._pending_events
         self._pending_events = []
 
-        for menu in self.menus:
+        for menu in self.menus.values():
             menu.updateTick()
             if menu.progress > 0.0:
                 menu.menu.update(events)
@@ -561,7 +561,7 @@ class UIManager:
 
     def _layout(self) -> None:
         """Layout every menu and tutorial for the current window size."""
-        for menu in self.menus:
+        for menu in self.menus.values():
             menu.layout(self.window_size)
         for tutorial in self.tutorials:
             tutorial.layout(self.window_size, self.store.config.tutorials)
@@ -569,7 +569,7 @@ class UIManager:
     def _redraw(self) -> None:
         """Render the complete UI into the cached overlay surface."""
         self.surface.fill((0, 0, 0, 0))
-        for menu in self.menus:
+        for menu in self.menus.values():
             menu.draw(self.surface)
         if self.active_tutorial is not None:
             self.active_tutorial.draw(self.surface)
@@ -581,12 +581,12 @@ class UIManager:
         """Rebuild the screen-space hit regions for the next frame."""
         self.hit_map.clear()
 
-        for menu in self.menus:
+        for menu in self.menus.values():
             self.hit_map.add(menu.header_rect, 0, "menu-header", menu)
             if menu.progress <= 0.0 or menu.body_rect.height <= 0:
                 continue
             self.hit_map.add(menu.body_rect, 0, "menu-body", menu)
-            for tool in menu.ui_tools:
+            for tool in menu.ui_tools.values():
                 rect = tool.getRect().clip(menu.body_rect)
                 self.hit_map.add(rect, 0, "widget", tool)
             if menu.hasScrollbar():
@@ -613,7 +613,7 @@ class UIManager:
             return
 
         hovered: ConfigWidget | None = None
-        for menu in self.menus:
+        for menu in self.menus.values():
             widget = menu.widgetAt(self._pointer)
             if widget is not None:
                 hovered = widget
@@ -642,10 +642,10 @@ class UIManager:
 
     def _handleValueClick(self, position: tuple[int, int]) -> bool:
         """Open the inline editor when a numeric value label is clicked."""
-        for menu in self.menus:
+        for menu in self.menus.values():
             if menu.progress <= 0.0 or not menu.body_rect.collidepoint(position):
                 continue
-            for tool in menu.ui_tools:
+            for tool in menu.ui_tools.values():
                 if tool.spec.widget == "RangeSlider" and tool.containsValue(position):
                     self.editor.open(tool, self.store)
                     self._dirty = True
@@ -654,7 +654,7 @@ class UIManager:
 
     def _handleHeaderClick(self, position: tuple[int, int]) -> bool:
         """Toggle a menu or tutorial when its header is clicked."""
-        for menu in self.menus:
+        for menu in self.menus.values():
             if menu.header_rect.collidepoint(position):
                 menu.toggle()
                 self._dirty = True
@@ -667,7 +667,7 @@ class UIManager:
 
     def _beginScrollDrag(self, position: tuple[int, int]) -> bool:
         """Start a menu or tutorial scrollbar drag."""
-        for menu in self.menus:
+        for menu in self.menus.values():
             if menu.beginScrollDrag(position):
                 return True
         if self.active_tutorial is not None and self.active_tutorial.beginScrollDrag(position):
@@ -676,7 +676,7 @@ class UIManager:
 
     def _updateScrollDrags(self, position: tuple[int, int]) -> bool:
         """Update any active scrollbar drag."""
-        for menu in self.menus:
+        for menu in self.menus.values():
             if menu.updateScrollDrag(position):
                 return True
         if self.active_tutorial is not None and self.active_tutorial.updateScrollDrag(position):
@@ -685,7 +685,7 @@ class UIManager:
 
     def _endScrollDrags(self) -> None:
         """End every active scrollbar drag."""
-        for menu in self.menus:
+        for menu in self.menus.values():
             menu.endScrollDrag()
         if self.active_tutorial is not None:
             self.active_tutorial.endScrollDrag()

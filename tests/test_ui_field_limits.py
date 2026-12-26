@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 import unittest
 
 from blochspheresim.config import ConfigError, buildConfig
 from blochspheresim.ui.config_store import ConfigStore
 from blochspheresim.ui.config_widget import ConfigWidget
-from blochspheresim.ui.menu import UIManager
+from blochspheresim.ui.menu import UIManager, UIMenu
 from blochspheresim.ui.specs import ConfigWidgetSpec
 
 
@@ -46,7 +47,11 @@ def _uiFor(store: ConfigStore, *tools: ConfigWidget) -> UIManager:
     """Build an uninitialized UIManager shell with the given widget tools."""
     manager = UIManager.__new__(UIManager)
     manager.store = store
-    manager._config_tools = {tool.spec.config_id: tool for tool in tools}
+    manager.menus = {
+        "physics": SimpleNamespace(
+            ui_tools={tool.spec.config_id: tool for tool in tools}
+        )
+    }
     manager._dirty = False
     return manager
 
@@ -130,6 +135,25 @@ class FieldLimitTest(unittest.TestCase):
         """Reject config IDs that are not continuous sliders."""
         with self.assertRaises(ConfigError):
             self.ui.setLimit("physics.missing", 0.2)
+
+    def testMenuDirectoriesUseConfigAndMenuIDs(self) -> None:
+        """Expose menus and tools under their direct lookup keys."""
+        self.assertIn("physics", self.ui.menus)
+        tools = self.ui.menus["physics"].ui_tools
+        self.assertEqual(set(tools), {"physics.b_1", "physics.b_z"})
+        self.assertIs(tools["physics.b_1"], self.b1_tool)
+
+        changed: list[str] = []
+        menu = UIMenu.__new__(UIMenu)
+        menu._store = self.store
+        menu._on_config_change = changed.append
+        menu.ui_tools = {"physics.b_1": self.b1_tool}
+
+        menu._onWidgetChange("physics.b_1", 0.4)
+
+        self.assertAlmostEqual(self.store.get("physics.b_1"), 0.4)
+        self.assertIn("0.4", self.b1_tool.widget.title)
+        self.assertEqual(changed, ["physics.b_1"])
 
     def testClampValueUsesLiveRange(self) -> None:
         """Clamp editor and sync values against the current live range."""
