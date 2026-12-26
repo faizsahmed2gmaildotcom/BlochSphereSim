@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from blochspheresim.config import (
+    AxisArrow,
     BlochVisuals,
     ConfigError,
     MAX_TRAIL_POINTS,
@@ -212,6 +213,62 @@ class TrailConfigTest(unittest.TestCase):
         for value in ("long", float("nan")):
             with self.subTest(value=value), self.assertRaises(ConfigError):
                 buildConfig({"bloch_visuals": {"trail_solid_duration": value}})
+
+
+class AxisArrowConfigTest(unittest.TestCase):
+    """B-field arrow settings validate, clamp, and use documented defaults."""
+
+    def testDefaults(self) -> None:
+        """Use the documented arrow defaults when keys are absent."""
+        axis_arrow = buildConfig({}).axis_arrow
+        self.assertEqual(axis_arrow, AxisArrow())
+        self.assertEqual(axis_arrow.animspeed, 0.5)
+        self.assertEqual(axis_arrow.count, 6)
+        self.assertEqual(axis_arrow.min_thickness, 0.008)
+        self.assertEqual(axis_arrow.max_thickness, 0.03)
+        self.assertEqual(axis_arrow.end_inset, 0.05)
+        self.assertEqual(axis_arrow.fade_length, 0.15)
+        self.assertEqual(axis_arrow.center_opacity, 0.05)
+
+    def testClampsSafeValues(self) -> None:
+        """Clamp inset, opacity, fade bandwidth, count, and negative speed."""
+        axis_arrow = buildConfig(
+            {
+                "axis_arrow": {
+                    "animspeed": -1.0,
+                    "count": 0,
+                    "end_inset": 2.0,
+                    "fade_length": 100.0,
+                    "center_opacity": 2.0,
+                }
+            }
+        ).axis_arrow
+        self.assertEqual(axis_arrow.animspeed, 0.0)
+        self.assertEqual(axis_arrow.count, 1)
+        self.assertEqual(axis_arrow.end_inset, 0.49)
+        self.assertAlmostEqual(axis_arrow.fade_length, 0.51, places=12)
+        self.assertEqual(axis_arrow.center_opacity, 1.0)
+
+    def testThicknessRangeValidation(self) -> None:
+        """Reject non-positive or reversed thickness limits."""
+        for section in (
+            {"min_thickness": 0.0},
+            {"max_thickness": -1.0},
+            {"min_thickness": 0.05, "max_thickness": 0.02},
+        ):
+            with self.subTest(section=section), self.assertRaises(ConfigError):
+                buildConfig({"axis_arrow": section})
+
+    def testMalformedValuesRaise(self) -> None:
+        """Reject wrong types in the arrow config section."""
+        for section in (
+            {"count": 1.5},
+            {"animspeed": "fast"},
+            {"center_opacity": float("nan")},
+            {"end_inset": True},
+        ):
+            with self.subTest(section=section), self.assertRaises(ConfigError):
+                buildConfig({"axis_arrow": section})
 
 
 if __name__ == "__main__":

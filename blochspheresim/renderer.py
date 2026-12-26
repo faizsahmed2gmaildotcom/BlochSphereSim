@@ -14,6 +14,7 @@ from matplotlib.mathtext import MathTextParser
 
 from .camera import Camera, blochToOpenGl, toGlBytes
 from .config import BlochVisuals
+from .field_arrows import FieldArrow, FieldArrows
 from .labels import AXIS_LABELS, LabelSet, projectPoint
 from .trail import Trail, TrailRecorder
 
@@ -33,6 +34,10 @@ LATITUDE_SEGMENTS = 128
 LONGITUDE_SEGMENTS = 64
 LABEL_MARGIN = 4
 TRAIL_THICKNESS = 2.0
+FIELD_ARROW_Z_COLOR = (0.35, 0.65, 1.0)
+FIELD_ARROW_RF_COLOR = (0.80, 0.45, 0.95)
+CYLINDER_CONE_RATIO = 3.0
+ARROW_SEGMENTS = 16
 
 LINE_VERTEX_SHADER = """
 #version 330 core
@@ -236,6 +241,8 @@ class Renderer:
         )
         self._trail_buffers: dict[str, _TrailBuffers] = {}
 
+        self._arrow_buffer: moderngl.Buffer | None = None
+        self._arrow_vao: moderngl.VertexArray | None = None
         self._state_buffer = context.buffer(reserve=2 * 7 * 4)
         self._state_vao = context.vertex_array(
             self._line_program,
@@ -297,6 +304,7 @@ class Renderer:
         labels: LabelSet,
         trails: TrailRecorder | None = None,
         rotating: bool = False,
+        field_arrows: FieldArrows | None = None,
     ) -> list[tuple[int, pygame.Rect]]:
         """Draw one frame and return the clickable label rectangles with their indices."""
         self._context.clear(*BACKGROUND_COLOR)
@@ -312,6 +320,8 @@ class Renderer:
 
         self._context.enable(moderngl.DEPTH_TEST)
         self._drawStatic(view_projection)
+        if field_arrows is not None:
+            self._drawFieldArrows(view_projection, field_arrows.getArrows(rotating))
         if trails is not None and active_trail is not None and active_buffers is not None:
             self._drawTrail(
                 view_projection,
@@ -422,6 +432,93 @@ class Renderer:
             self._connector_buffer.write(connector.tobytes())
             self._line_program["u_mvp"].write(toGlBytes(view_projection))
             self._connector_vao.render(moderngl.LINES)
+
+    def _drawFieldArrows(
+        self,
+        view_projection: np.ndarray,
+        arrows: list[FieldArrow],
+    ) -> None:
+        """Draw the active B-field arrows without writing depth."""
+        vertices = self._buildArrowVertices(arrows)
+        if len(vertices) == 0:
+            return
+
+        data = np.asarray(vertices, dtype="f4").tobytes()
+        self._ensureArrowBuffer(len(data))
+        self._arrow_buffer.write(data)
+        self._line_program["u_mvp"].write(toGlBytes(view_projection))
+        self._context.depth_mask = False
+        self._arrow_vao.render(moderngl.TRIANGLES)
+        self._context.depth_mask = True
+
+    def _ensureArrowBuffer(self, byte_count: int) -> None:
+        """Allocate or grow the dynamic arrow vertex buffer when needed."""
+        if self._arrow_buffer is not None and self._arrow_buffer.size >= byte_count:
+            return
+
+        if self._arrow_vao is not None:
+            self._arrow_vao.release()
+        if self._arrow_buffer is not None:
+            self._arrow_buffer.release()
+
+        self._arrow_buffer = self._context.buffer(reserve=byte_count)
+        self._arrow_vao = self._context.vertex_array(
+            self._line_program,
+            [(self._arrow_buffer, "3f 4f", "in_pos", "in_color")],
+        )
+
+    def _buildArrowVertices(self, arrows: list[FieldArrow]) -> list[float]:
+        """Build interleaved triangle vertices for the cylinder-and-cone arrows."""
+        vertices: list[float] = []
+        for arrow in arrows:
+            self._appendArrowVertices(vertices, arrow)
+        return vertices
+
+    def _appendArrowVertices(self, vertices: list[float], arrow: FieldArrow) -> None:
+        """Append one arrow's cylinder shaft, cone head, and tail cap."""
+        direction = arrow.axis
+        center = arrow.center
+        radius = arrow.radius
+        length = arrow.length
+        u_axis, v_axis = _perpendicularBasis(direction)
+        tail_length = length * CYLINDER_CONE_RATIO / (CYLINDER_CONE_RATIO + 1.0)
+        z_tail = -length / 2.0
+        z_shoulder = z_tail + tail_length
+        z_tip = z_tail + length
+        color = FIELD_ARROW_Z_COLOR if arrow.family == "z" else FIELD_ARROW_RF_COLOR
+        rgba = (*color, arrow.alpha)
+
+        tail_center = _axisPoint(center, direction, z_tail)
+        apex = _axisPoint(center, direction, z_tip)
+        for segment in range(ARROW_SEGMENTS):
+            first = 2.0 * math.pi * segment / ARROW_SEGMENTS
+            second = 2.0 * math.pi * (segment + 1) / ARROW_SEGMENTS
+            tail_first = _ringPoint(center, direction, u_axis, v_axis, z_tail, first, radius)
+            tail_second = _ringPoint(center, direction, u_axis, v_axis, z_tail, second, radius)
+            shoulder_first = _ringPoint(
+                center, direction, u_axis, v_axis, z_shoulder, first, radius
+            )
+            shoulder_second = _ringPoint(
+                center, direction, u_axis, v_axis, z_shoulder, second, radius
+            )
+
+            self._appendTriangle(vertices, tail_first, tail_second, shoulder_second, rgba)
+            self._appendTriangle(vertices, tail_first, shoulder_second, shoulder_first, rgba)
+            self._appendTriangle(vertices, shoulder_first, shoulder_second, apex, rgba)
+            self._appendTriangle(vertices, tail_center, tail_second, tail_first, rgba)
+
+    def _appendTriangle(
+        self,
+        vertices: list[float],
+        first: tuple[float, float, float],
+        second: tuple[float, float, float],
+        third: tuple[float, float, float],
+        color: tuple[float, float, float, float],
+    ) -> None:
+        """Append one triangle as three colored OpenGL-space vertices."""
+        for point in (first, second, third):
+            x, y, z = blochToOpenGl(point)
+            vertices.extend((x, y, z, color[0], color[1], color[2], color[3]))
 
     def _buildOverlay(self) -> None:
         """Create the fullscreen quad used to composite the text texture."""
@@ -610,3 +707,62 @@ class Renderer:
             surface = pygame.image.frombuffer(rgba.tobytes(), (width, height), "RGBA")
             self._text_cache[key] = surface
         return surface
+
+
+def _perpendicularBasis(
+    direction: tuple[float, float, float],
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Return two unit vectors perpendicular to `direction` and to each other."""
+    reference = (0.0, 0.0, 1.0) if abs(direction[2]) < 0.9 else (1.0, 0.0, 0.0)
+    u_raw = _cross(direction, reference)
+    u_axis = _normalize(u_raw)
+    v_axis = _normalize(_cross(direction, u_axis))
+    return u_axis, v_axis
+
+
+def _cross(
+    first: tuple[float, float, float],
+    second: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    """Return the cross product of two 3-vectors."""
+    return (
+        first[1] * second[2] - first[2] * second[1],
+        first[2] * second[0] - first[0] * second[2],
+        first[0] * second[1] - first[1] * second[0],
+    )
+
+
+def _normalize(vector: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Return a unit vector, falling back to +z for a zero vector."""
+    length = math.sqrt(vector[0] ** 2 + vector[1] ** 2 + vector[2] ** 2)
+    if length == 0.0:
+        return (0.0, 0.0, 1.0)
+    return (vector[0] / length, vector[1] / length, vector[2] / length)
+
+
+def _axisPoint(
+    center: tuple[float, float, float],
+    direction: tuple[float, float, float],
+    distance: float,
+) -> tuple[float, float, float]:
+    """Return a point offset from `center` along `direction`."""
+    return tuple(center[index] + direction[index] * distance for index in range(3))
+
+
+def _ringPoint(
+    center: tuple[float, float, float],
+    direction: tuple[float, float, float],
+    u_axis: tuple[float, float, float],
+    v_axis: tuple[float, float, float],
+    z: float,
+    angle: float,
+    radius: float,
+) -> tuple[float, float, float]:
+    """Return a point on a circle around the arrow axis."""
+    cosine = math.cos(angle) * radius
+    sine = math.sin(angle) * radius
+    base = _axisPoint(center, direction, z)
+    return tuple(
+        base[index] + u_axis[index] * cosine + v_axis[index] * sine
+        for index in range(3)
+    )

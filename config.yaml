@@ -12,6 +12,15 @@ bloch_visuals:
   trail_fading_duration: 0.5      # simulated seconds fading linearly to transparent
   trail_sample_interval: 0.0167   # simulated seconds between trail points; 0 durations disable
 
+axis_arrow:
+  animspeed: 0.5          # animation speed per field unit
+  count: 6                # arrows per axis; 12 total
+  min_thickness: 0.008    # sphere-radius units
+  max_thickness: 0.03
+  end_inset: 0.05         # fraction of sphere radius inwards from poles
+  fade_length: 0.15       # fraction of sphere radius for endpoint fade
+  center_opacity: 0.05    # minimum opacity inside the central fade region
+
 controls:
   pan_sensitivity: 5.0      # radians of orbit per pixel of middle-drag
   scroll_sensitivity: 5.0   # logarithmic distance change per wheel notch

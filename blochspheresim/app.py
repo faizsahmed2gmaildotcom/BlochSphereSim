@@ -18,6 +18,7 @@ from .config import (
     collectTrailWarnings,
     loadConfig,
 )
+from .field_arrows import FieldArrows
 from .labels import LabelSet
 from .renderer import Renderer
 from .trail import TrailRecorder
@@ -49,6 +50,7 @@ class App:
         self._camera = Camera(self._config.controls)
         self._state = self._createState(self._config)
         self._trails = TrailRecorder(self._config.bloch_visuals)
+        self._field_arrows = FieldArrows(self._config.axis_arrow)
         self._labels = LabelSet()
         self._ui = UIManager(self._store, WINDOW_SIZE)
 
@@ -71,7 +73,7 @@ class App:
                 dt_sim = min(dt_real, MAX_REAL_STEP) * self._config.engine.timespeed
 
                 self._trails.advance(self._state, dt_sim)
-                # TODO: self._field_arrows.advance(self._state, dt_sim)
+                self._field_arrows.advance(self._state, dt_sim)
                 self._handleEvents()
                 self._camera.orbit(dt_real)
                 self._ui.tick(dt_real)
@@ -150,6 +152,7 @@ class App:
         elif event.key == pygame.K_r:
             self._state.reset()
             self._trails.clear()
+            self._field_arrows.reset()
             self._camera.reset(self._config.controls)
 
         if event.key == pygame.K_LEFT:
@@ -190,6 +193,7 @@ class App:
         """Apply validated runtime changes without disturbing simulation phases."""
         self._renderer.applyVisuals(config.bloch_visuals)
         self._trails.applyVisuals(config.bloch_visuals)
+        self._field_arrows.applyConfig(config.axis_arrow)
         self._camera.applyControls(config.controls)
         self._rotating = config.physics.ref_frame
         physics = config.physics
@@ -232,6 +236,7 @@ class App:
             self._labels,
             self._trails,
             self._rotating,
+            self._field_arrows,
         )
         pygame.display.flip()
 

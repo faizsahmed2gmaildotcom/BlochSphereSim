@@ -39,6 +39,19 @@ class BlochVisuals:
 
 
 @dataclass
+class AxisArrow:
+    """B-field arrow animation, layout, fade, and thickness settings."""
+
+    animspeed: float = 0.5
+    count: int = 6
+    min_thickness: float = 0.008
+    max_thickness: float = 0.03
+    end_inset: float = 0.05
+    fade_length: float = 0.15
+    center_opacity: float = 0.05
+
+
+@dataclass
 class Controls:
     """Camera sensitivities and distance limits."""
 
@@ -84,6 +97,7 @@ class Config:
     """Complete validated configuration."""
 
     bloch_visuals: BlochVisuals = field(default_factory=BlochVisuals)
+    axis_arrow: AxisArrow = field(default_factory=AxisArrow)
     controls: Controls = field(default_factory=Controls)
     physics: Physics = field(default_factory=Physics)
     engine: Engine = field(default_factory=Engine)
@@ -93,12 +107,14 @@ class Config:
 def buildConfig(raw: dict[str, Any]) -> Config:
     """Validate a raw YAML mapping into configuration dataclasses."""
     visuals = _buildVisuals(_readSection(raw, "bloch_visuals"))
+    axis_arrow = _buildAxisArrow(_readSection(raw, "axis_arrow"))
     controls = _buildControls(_readSection(raw, "controls"))
     physics = _buildPhysics(_readSection(raw, "physics"))
     engine = _buildEngine(_readSection(raw, "engine"))
     tutorials = _buildTutorials(_readSection(raw, "tutorials"))
     return Config(
         bloch_visuals=visuals,
+        axis_arrow=axis_arrow,
         controls=controls,
         physics=physics,
         engine=engine,
@@ -205,6 +221,38 @@ def _clampTrailInterval(total: float, interval: float) -> float:
     if math.ceil(total / interval) + 2 <= MAX_TRAIL_POINTS:
         return interval
     return total / (MAX_TRAIL_POINTS - 2)
+
+
+def _buildAxisArrow(section: dict[str, Any]) -> AxisArrow:
+    """Validate and clamp the `axis_arrow` section."""
+    defaults = AxisArrow()
+    min_thickness = _readFloat(section, "min_thickness", defaults.min_thickness)
+    max_thickness = _readFloat(section, "max_thickness", defaults.max_thickness)
+    if min_thickness <= 0.0 or max_thickness <= 0.0:
+        raise ConfigError("axis_arrow thickness limits must be greater than zero")
+    if max_thickness < min_thickness:
+        raise ConfigError("axis_arrow max_thickness must be at least min_thickness")
+
+    end_inset = _clamp(_readFloat(section, "end_inset", defaults.end_inset), 0.0, 0.49)
+    fade_limit = 1.0 - end_inset
+    fade_length = _clamp(
+        _readFloat(section, "fade_length", defaults.fade_length),
+        0.0,
+        fade_limit,
+    )
+    return AxisArrow(
+        animspeed=max(0.0, _readFloat(section, "animspeed", defaults.animspeed)),
+        count=max(1, _readInt(section, "count", defaults.count)),
+        min_thickness=min_thickness,
+        max_thickness=max_thickness,
+        end_inset=end_inset,
+        fade_length=fade_length,
+        center_opacity=_clamp(
+            _readFloat(section, "center_opacity", defaults.center_opacity),
+            0.0,
+            1.0,
+        ),
+    )
 
 
 def _buildControls(section: dict[str, Any]) -> Controls:
