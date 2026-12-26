@@ -30,6 +30,7 @@ physics:
   gamma: 1.0                # gyromagnetic ratio, rad/s per field unit
   b_z: 3.0                  # static field along z
   b_1: 0.3                  # RF field amplitude; RWA component is b_1/2
+  b_1_max_ratio: 0.1        # slider cap: b_1 <= |b_z| * ratio; must be > 0
   rf_phase: 0.0             # RF phase in radians; pi/2 drives about the -y' axis
   integration_steps_per_period: 512   # full model only; at least 16
   ref_frame: false

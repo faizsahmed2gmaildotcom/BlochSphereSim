@@ -246,6 +246,94 @@ class FullModelTest(unittest.TestCase):
                 self.assertAlmostEqual(state.phi, 0.4, places=12)
 
 
+class DualTrajectoryTest(unittest.TestCase):
+    """The shadow RWA trajectory tracks continuously across mode switches."""
+
+    def testRwaShadowTracksWhileOffAndAdoptsOnReturn(self) -> None:
+        """Resume the exact always-RWA trajectory after switching back on."""
+        state = BlochState(b_z=3.0, b_1=0.3, rwa=False)
+        control = BlochState(b_z=3.0, b_1=0.3, rwa=True)
+        state.advanceTime(1.0)
+        control.advanceTime(1.0)
+
+        self.assertGreater(_angleDegrees(state.getVector(), control.getVector()), 0.0)
+
+        state.setFields(1.0, 3.0, 0.3, 0.0, True, 512)
+        self.assertLess(_angleDegrees(state.getVector(), control.getVector()), 1e-9)
+        self.assertAlmostEqual(state.frame_phase, control.frame_phase, places=12)
+        self.assertAlmostEqual(state.lab_time, control.lab_time, places=12)
+
+    def testRepeatedTogglesDoNotAccumulateError(self) -> None:
+        """Match a control that stayed RWA on through repeated toggles."""
+        state = BlochState(b_z=3.0, b_1=0.3, rwa=True)
+        control = BlochState(b_z=3.0, b_1=0.3, rwa=True)
+        for cycle in range(12):
+            state.advanceTime(0.07)
+            control.advanceTime(0.07)
+            mode = cycle % 2 == 1
+            state.setFields(1.0, 3.0, 0.3, 0.0, mode, 512)
+            if mode:
+                self.assertLess(
+                    _angleDegrees(state.getVector(), control.getVector()),
+                    1e-9,
+                )
+            self.assertAlmostEqual(state.frame_phase, control.frame_phase, places=12)
+            self.assertAlmostEqual(state.lab_time, control.lab_time, places=12)
+
+    def testOnToOffLaunchesFromCurrentRwaVector(self) -> None:
+        """Discard the old full trajectory and start it from the current RWA state."""
+        state = BlochState(b_z=3.0, b_1=0.3, rwa=False)
+        state.advanceTime(0.4)
+        state.setFields(1.0, 3.0, 0.3, 0.0, True, 512)
+        state.advanceTime(0.5)
+        state.setFields(1.0, 3.0, 0.3, 0.0, False, 512)
+
+        control = BlochState(b_z=3.0, b_1=0.3, rwa=True)
+        control.advanceTime(0.9)
+        control.setFields(1.0, 3.0, 0.3, 0.0, False, 512)
+
+        state.advanceTime(0.2)
+        control.advanceTime(0.2)
+        self.assertLess(_angleDegrees(state.getVector(), control.getVector()), 1e-9)
+        self.assertAlmostEqual(state.frame_phase, control.frame_phase, places=12)
+
+    def testShadowCarriesFieldEditsMadeWhileOff(self) -> None:
+        """Apply live field edits to both the full and shadow trajectories."""
+        state = BlochState(gamma=1.0, b_z=3.0, b_1=0.3, rf_phase=0.4, rwa=False)
+        control = BlochState(gamma=1.0, b_z=3.0, b_1=0.3, rf_phase=0.4, rwa=True)
+        state.advanceTime(0.2)
+        control.advanceTime(0.2)
+
+        state.setFields(1.5, 2.0, 0.15, 0.7, False, 512)
+        control.setFields(1.5, 2.0, 0.15, 0.7, True, 512)
+        state.advanceTime(0.3)
+        control.advanceTime(0.3)
+
+        state.setFields(1.5, 2.0, 0.15, 0.7, True, 512)
+        self.assertLess(_angleDegrees(state.getVector(), control.getVector()), 1e-9)
+        self.assertAlmostEqual(state.frame_phase, control.frame_phase, places=12)
+
+    def testResetClearsBothTrajectories(self) -> None:
+        """Reset the shadow trajectory as well as the active one."""
+        state = BlochState(b_z=3.0, b_1=0.3, rwa=False)
+        state.advanceTime(1.0)
+        state.reset()
+        state.setFields(1.0, 3.0, 0.3, 0.0, True, 512)
+        self.assertAlmostEqual(state.getVector()[2], 1.0, places=12)
+        self.assertEqual(state.frame_phase, 0.0)
+        self.assertEqual(state.lab_time, 0.0)
+
+    def testStaticFieldShadowMatchesAcrossModes(self) -> None:
+        """Match the exact static-field trajectory after an OFF to ON switch."""
+        state = BlochState(b_z=0.0, b_1=0.3, rf_phase=0.4, rwa=False)
+        control = BlochState(b_z=0.0, b_1=0.3, rf_phase=0.4, rwa=True)
+        state.advanceTime(0.4)
+        control.advanceTime(0.4)
+        state.setFields(1.0, 0.0, 0.3, 0.4, True, 512)
+        self.assertLess(_angleDegrees(state.getVector(), control.getVector()), 1e-9)
+        self.assertEqual(state.frame_phase, control.frame_phase)
+
+
 def _length(vector: tuple[float, float, float]) -> float:
     """Return the Euclidean length of a 3-vector."""
     return math.sqrt(sum(component * component for component in vector))

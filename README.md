@@ -57,6 +57,11 @@ where `frame_phase` accumulates `gamma * b_z * dt`, and the Bloch vector follows
 - When `b_z = 0` the drive is static and both modes rotate exactly about
   `(b_1 * cos(frame_phase + rf_phase), 0, 0)`. Accumulated `frame_phase` keeps field edits
   continuous in both models.
+- The exact RWA trajectory keeps running in the background while `rwa` is off, so switching it
+  back on resumes the always-RWA state; switching it off starts the full model from the current RWA
+  vector. Switching `rwa` clears only the rotating-frame trail.
+- `physics.b_1_max_ratio` (default `0.1`) caps the live B1 slider and value at
+  `|b_z| * b_1_max_ratio`, limited by the static slider ceiling and bypassed at `b_z = 0`.
 
 ## Troubleshooting
 

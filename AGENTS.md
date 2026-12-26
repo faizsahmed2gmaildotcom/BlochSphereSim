@@ -56,6 +56,14 @@ Follow `faiz-code-style`:
   the integrator in plain floats/tuples; numpy 3-vectors are ~100x slower here.
 - `frame_phase` is the single accumulated carrier phase `integral(gamma*b_z*dt)`, never recomputed
   from `w_L * lab_time`, so config edits stay continuous.
+- The exact RWA trajectory is tracked at all times: while `rwa: false`, it advances as a shadow
+  alongside the RK4 trajectory using the same `lab_time` and `frame_phase`. ON->OFF reseeds the full
+  trajectory from the current RWA vector; OFF->ON adopts the shadow; `reset` clears both.
+- `physics.b_1_max_ratio` (finite, `> 0`) caps the live B1 slider and value at
+  `min(static slider upper, |b_z| * ratio)`, bypassing the ratio cap at `b_z == 0`, regardless of
+  `rwa`. Enforce it on demand at the UI/runtime boundary on startup and when `b_z` changes; clamp
+  widget and store immediately and never restore an old value when the cap expands. Arrow
+  normalization and config validation keep the static `valid-values` range.
 - `b_z == 0` always uses the exact static-field rotation about
   `(b_1*cos(frame_phase + rf_phase), 0, 0)`, regardless of `rwa`, and freezes `frame_phase`.
 - `timespeed` scales `dt` in `App`, not in `BlochState`; Larmor and RF stay resonant.
@@ -99,6 +107,8 @@ Follow `faiz-code-style`:
   uploads incrementally via `revision`, full-rebuilds on `generation`, and mirrors each write into a
   `2 * capacity` VBO so one `GL_LINE_STRIP` covers the wrap.
 - `R` clears both trails and the sampling accumulator. `timespeed: 0` freezes both state and fade.
+- Toggling `rwa` clears only the rotating-frame trail, in both directions; the lab trail and shared
+  sampling grid stay untouched.
 - Trail drawing uses `depth_mask = False` (depth test stays on) and is drawn before the state vector
   so it can never occlude the vector. A two-vertex head connector joins the newest sample to the
   current vector.

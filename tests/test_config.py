@@ -11,6 +11,7 @@ from blochspheresim.config import (
     BlochVisuals,
     ConfigError,
     MAX_TRAIL_POINTS,
+    b1UpperLimit,
     buildConfig,
     collectPhysicsWarnings,
     collectTrailWarnings,
@@ -103,6 +104,24 @@ class ConfigValidationTest(unittest.TestCase):
         """Enforce the minimum integration step count."""
         config = buildConfig({"physics": {"integration_steps_per_period": 4}})
         self.assertEqual(config.physics.integration_steps_per_period, 16)
+
+    def testB1MaxRatioValidation(self) -> None:
+        """Require a positive finite B1-to-Bz ratio and keep supplied values."""
+        self.assertGreater(buildConfig({}).physics.b_1_max_ratio, 0.0)
+        self.assertEqual(
+            buildConfig({"physics": {"b_1_max_ratio": 0.25}}).physics.b_1_max_ratio,
+            0.25,
+        )
+        for value in (0.0, -0.5, float("nan"), float("inf"), "narrow", True):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                buildConfig({"physics": {"b_1_max_ratio": value}})
+
+    def testB1UpperLimitFormula(self) -> None:
+        """Bypass the cap at zero field and otherwise stay under the static ceiling."""
+        self.assertEqual(b1UpperLimit(1.0, 0.0, 0.1), 1.0)
+        self.assertEqual(b1UpperLimit(2.0, 4.0, 0.25), 1.0)
+        self.assertEqual(b1UpperLimit(2.0, -4.0, 0.25), 1.0)
+        self.assertEqual(b1UpperLimit(2.0, 20.0, 0.25), 2.0)
 
     def testMalformedValuesRaise(self) -> None:
         """Reject wrong types and non-finite numbers."""

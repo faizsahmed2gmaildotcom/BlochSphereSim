@@ -29,6 +29,11 @@ class BlochState:
     A zero `b_z` makes the drive static; both models then use the exact rotation about the
     fixed field, because the rotating-wave factor-of-two cancellation is invalid at zero
     carrier frequency.
+
+    The exact RWA trajectory is tracked at all times. While `rwa` is false, the active full
+    trajectory and a shadow RWA trajectory advance independently from shared time and carrier
+    phase; switching OFF to ON adopts the shadow, while ON to OFF starts the full trajectory
+    from the current RWA vector.
     """
 
     def __init__(
@@ -51,6 +56,7 @@ class BlochState:
         self.integration_steps_per_period = integration_steps_per_period
         self.lab_time = 0.0
         self.frame_phase = 0.0
+        self._rwa_vector = (0.0, 0.0, 1.0)
 
     def advanceTime(self, dt: float) -> None:
         """Advance the state by `dt` simulated seconds; non-positive or non-finite is a no-op."""
@@ -62,7 +68,7 @@ class BlochState:
         elif self.rwa:
             self._advanceRwa(dt)
         else:
-            self._advanceFull(dt)
+            self._advanceFullAndRwa(dt)
 
     def getVector(self) -> tuple[float, float, float]:
         """Return the Bloch vector in the lab frame."""
@@ -90,6 +96,12 @@ class BlochState:
         integration_steps_per_period: int,
     ) -> None:
         """Replace the field settings without disturbing the accumulated phases."""
+        if self.rwa != rwa:
+            if rwa:
+                self._setFromVector(self._rwa_vector)
+            else:
+                self._rwa_vector = self.getVector()
+
         self.gamma = gamma
         self.b_z = b_z
         self.b_1 = b_1
@@ -98,27 +110,45 @@ class BlochState:
         self.integration_steps_per_period = integration_steps_per_period
 
     def reset(self) -> None:
-        """Return to the |0> state with the field settings untouched."""
+        """Return both trajectories to the |0> state with the field settings untouched."""
         self.theta = 0.0
         self.phi = 0.0
         self.lab_time = 0.0
         self.frame_phase = 0.0
+        self._rwa_vector = (0.0, 0.0, 1.0)
 
     def _advanceRwa(self, dt: float) -> None:
-        """Apply one exact rotating-wave rotation of angle `(gamma * b_1 / 2) * dt`."""
-        larmor_rate = self.gamma * self.b_z
-        rabi_rate = 0.5 * self.gamma * self.b_1
+        """Apply one exact rotating-wave rotation to the active trajectory."""
+        old_phase = self.frame_phase
+        new_phase = old_phase + self.gamma * self.b_z * dt
+        vector = self._rwaStep(self.getVector(), dt, old_phase, new_phase)
 
-        vector = self._rotateZ(self.getVector(), self.frame_phase)
+        self.frame_phase = new_phase
+        self._setFromVector(vector)
+        self.lab_time += dt
+
+    def _advanceFullAndRwa(self, dt: float) -> None:
+        """Advance the active full trajectory and shadow RWA trajectory together."""
+        old_phase = self.frame_phase
+        self._advanceFull(dt)
+        self._rwa_vector = self._rwaStep(
+            self._rwa_vector, dt, old_phase, self.frame_phase
+        )
+
+    def _rwaStep(
+        self,
+        vector: tuple[float, float, float],
+        dt: float,
+        old_phase: float,
+        new_phase: float,
+    ) -> tuple[float, float, float]:
+        """Rotate one vector through one exact rotating-wave step of duration `dt`."""
+        rabi_rate = 0.5 * self.gamma * self.b_1
+        vector = self._rotateZ(vector, old_phase)
         if rabi_rate != 0.0:
             axis = (math.cos(self.rf_phase), -math.sin(self.rf_phase), 0.0)
             vector = self._rotateAboutAxis(vector, axis, -rabi_rate * dt)
-
-        self.frame_phase += larmor_rate * dt
-        vector = self._rotateZ(vector, -self.frame_phase)
-
-        self._setFromVector(vector)
-        self.lab_time += dt
+        return self._rotateZ(vector, -new_phase)
 
     def _advanceFull(self, dt: float) -> None:
         """Integrate the full time-dependent model with equal RK4 substeps."""
@@ -153,9 +183,10 @@ class BlochState:
             return
 
         axis = tuple(component / magnitude for component in field)
-        vector = self._rotateAboutAxis(self.getVector(), axis, -self.gamma * magnitude * dt)
-
-        self._setFromVector(vector)
+        angle = -self.gamma * magnitude * dt
+        self._setFromVector(self._rotateAboutAxis(self.getVector(), axis, angle))
+        if not self.rwa:
+            self._rwa_vector = self._rotateAboutAxis(self._rwa_vector, axis, angle)
         self.lab_time += dt
 
     def _rk4(

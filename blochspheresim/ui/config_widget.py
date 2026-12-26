@@ -33,14 +33,14 @@ class ConfigWidget:
         """Store the widget, its spec, and its display metadata."""
         self.spec = spec
         self.widget = widget
-        self.config_id = spec.config_id
-        self.description = spec.description
-        self.display_name = spec.display_name
         self.layer = 0
-        self.input_anchor = spec.input_anchor
-        self.input_offset = spec.input_offset
-        self.input_size = spec.input_size
         self.value_label = ""
+        if spec.widget == "RangeSlider":
+            self.lower_limit = float(spec.valid_values[0])
+            self.upper_limit = float(spec.valid_values[-1])
+        else:
+            self.lower_limit = 0.0
+            self.upper_limit = 1.0
 
     def getRect(self) -> pygame.Rect:
         """Return the widget's current screen rectangle."""
@@ -66,13 +66,13 @@ class ConfigWidget:
     def editorRect(self) -> pygame.Rect:
         """Return the inline editor rectangle for this widget."""
         anchor_rect = self.valueRect()
-        if anchor_rect is None or self.input_anchor != "value":
+        if anchor_rect is None or self.spec.input_anchor != "value":
             anchor_rect = self.widget.get_rect(to_real_position=True, apply_padding=False)
-            x = anchor_rect.right + self.input_offset[0]
+            x = anchor_rect.right + self.spec.input_offset[0]
         else:
-            x = anchor_rect.x + self.input_offset[0]
-        y = anchor_rect.y + self.input_offset[1]
-        return pygame.Rect(x, y, self.input_size[0], self.input_size[1])
+            x = anchor_rect.x + self.spec.input_offset[0]
+        y = anchor_rect.y + self.spec.input_offset[1]
+        return pygame.Rect(x, y, self.spec.input_size[0], self.spec.input_size[1])
 
     def contains(self, position: tuple[int, int]) -> bool:
         """Return whether a point lies on the widget."""
@@ -85,15 +85,24 @@ class ConfigWidget:
 
     def syncFromStore(self, store: ConfigStore) -> None:
         """Push the current config value into the pygame-menu widget."""
-        value = store.get(self.config_id)
+        value = store.get(self.spec.config_id)
         if self.spec.widget == "ToggleSwitch":
             self.widget.set_value(1 if bool(value) else 0)
             return
 
-        lower = float(self.spec.valid_values[0])
-        upper = float(self.spec.valid_values[-1])
-        self.widget.set_value(max(lower, min(upper, float(value))))
+        self.widget.set_value(self.clampValue(float(value)))
         self.refreshTitle(value)
+
+    def setUpperLimit(self, upper: float) -> None:
+        """Replace the slider's live upper bound without changing its lower bound."""
+        if self.spec.widget != "RangeSlider":
+            return
+        self.upper_limit = max(self.lower_limit, float(upper))
+        self.widget._range_values = (self.lower_limit, self.upper_limit)
+
+    def clampValue(self, value: float) -> float:
+        """Clamp a numeric value into the slider's current effective range."""
+        return max(self.lower_limit, min(self.upper_limit, value))
 
     def refreshTitle(self, value: Any) -> None:
         """Show the current numeric value in the slider title."""
@@ -118,7 +127,7 @@ class InlineEditor:
 
     def open(self, widget: ConfigWidget, store: ConfigStore) -> None:
         """Open the editor over a widget with its current numeric value."""
-        value = float(store.get(widget.config_id))
+        value = float(store.get(widget.spec.config_id))
         self.widget = widget
         self.rect = widget.editorRect()
         self.text = formatDec(value, 4)
@@ -169,12 +178,10 @@ class InlineEditor:
             return False
 
         if widget.spec.widget == "RangeSlider" and len(widget.spec.valid_values) == 2:
-            lower = float(widget.spec.valid_values[0])
-            upper = float(widget.spec.valid_values[1])
-            value = max(lower, min(upper, value))
+            value = widget.clampValue(value)
 
         try:
-            store.set(widget.config_id, value)
+            store.set(widget.spec.config_id, value)
         except Exception:
             self.error = True
             return False

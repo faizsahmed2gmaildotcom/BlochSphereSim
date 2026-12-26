@@ -48,12 +48,12 @@ class App:
 
         self._renderer = Renderer(self._context, self._config.bloch_visuals, WINDOW_SIZE)
         self._camera = Camera(self._config.controls)
-        self._state = self._createState(self._config)
-        self._trails = TrailRecorder(self._config.bloch_visuals)
-        self._labels = LabelSet()
         self._ui = UIManager(self._store, WINDOW_SIZE)
+        self._state = self._createState(self._store.config)
+        self._trails = TrailRecorder(self._store.config.bloch_visuals)
+        self._labels = LabelSet()
         self._field_arrows = FieldArrows(
-            self._config.axis_arrow, *self._ui.field_arrow_bounds
+            self._store.config.axis_arrow, *self._ui.field_arrow_bounds
         )
 
         self._rotating = False
@@ -192,6 +192,7 @@ class App:
 
     def _applyConfig(self, config: Config) -> None:
         """Apply validated runtime changes without disturbing simulation phases."""
+        rwa_changed = self._state.rwa != config.engine.rwa
         self._renderer.applyVisuals(config.bloch_visuals)
         self._trails.applyVisuals(config.bloch_visuals)
         self._field_arrows.applyConfig(config.axis_arrow)
@@ -206,6 +207,8 @@ class App:
             config.engine.rwa,
             physics.integration_steps_per_period,
         )
+        if rwa_changed:
+            self._trails.clearRotating()
         self._field_arrows.update(self._state)
 
         self._config = config

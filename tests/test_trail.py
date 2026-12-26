@@ -291,6 +291,37 @@ class TrailRecorderTest(unittest.TestCase):
         recorder.advance(state, 0.42)
         self.assertAlmostEqual(recorder.now, state.lab_time, places=9)
 
+    def testClearRotatingKeepsLabHistoryAndGrid(self) -> None:
+        """Clear only the rotating ring while preserving lab history and timing."""
+        recorder = TrailRecorder(_visuals(interval=0.1))
+        state = BlochState()
+        recorder.advance(state, 0.25)
+        lab_generation = recorder.lab.generation
+        lab_births = recorder.lab.getChronological()[:, 3].copy()
+        now = recorder.now
+
+        recorder.clearRotating()
+
+        self.assertEqual(recorder.rotating.count, 0)
+        self.assertEqual(recorder.rotating.generation, 1)
+        self.assertEqual(recorder.lab.count, 2)
+        self.assertEqual(recorder.lab.generation, lab_generation)
+        self.assertAlmostEqual(recorder.now, now, places=9)
+
+        recorder.advance(state, 0.1)
+        self.assertEqual(recorder.lab.count, 3)
+        self.assertEqual(recorder.rotating.count, 1)
+        self.assertAlmostEqual(
+            float(recorder.lab.getNewest()[1]),
+            float(recorder.rotating.getNewest()[1]),
+            places=5,
+        )
+        self.assertAlmostEqual(
+            float(recorder.lab.getChronological()[0, 3]),
+            float(lab_births[0]),
+            places=5,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

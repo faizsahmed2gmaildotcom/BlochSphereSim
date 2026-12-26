@@ -9,6 +9,7 @@ import pygame
 import pygame_menu
 from pygame_menu.locals import ORIENTATION_VERTICAL
 
+from ..config import ConfigError, b1UpperLimit
 from .config_store import ConfigStore
 from .config_widget import ConfigWidget, InlineEditor
 from .draw import drawArrow
@@ -56,13 +57,13 @@ class UIMenu:
         store: ConfigStore,
         widget_specs: list[ConfigWidgetSpec],
         tutorials: list[tuple[TutorialSpec, Callable[[], None]]] | None = None,
+        on_config_change: Callable[[str], None] | None = None,
     ) -> None:
         """Build the pygame-menu body and bind its widgets."""
         self.spec = spec
-        self.anchor = spec.anchor
-        self.max_height = spec.max_height
         self.layer = 0
         self._store = store
+        self._on_config_change = on_config_change
         self.collapsed = True
         self.progress = 0.0
         self.target = 0.0
@@ -104,11 +105,11 @@ class UIMenu:
         self._window_size = window_size
         width = self.width
         left = UI_MARGIN
-        if "right" in self.anchor:
+        if "right" in self.spec.anchor:
             left = window_size[0] - UI_MARGIN - width
 
         body_height = int(round(self.body_full_height * self.progress))
-        if self.anchor.startswith("top"):
+        if self.spec.anchor.startswith("top"):
             header = pygame.Rect(left, UI_MARGIN, width, UI_HEADER_HEIGHT)
             self.body_rect = pygame.Rect(left, header.bottom, width, body_height)
             menu_top = header.bottom
@@ -242,7 +243,7 @@ class UIMenu:
         menu = pygame_menu.Menu(
             "",
             self.width,
-            self.max_height,
+            self.spec.max_height,
             theme=theme,
             center_content=True,
             overflow=(False, False),
@@ -260,7 +261,7 @@ class UIMenu:
             menu.add.button(spec.display_name, callback)
 
         content_height = menu.get_height(widget=True) + 2 * UI_PADDING
-        self.body_full_height = max(UI_HEADER_HEIGHT, min(self.max_height, content_height))
+        self.body_full_height = max(UI_HEADER_HEIGHT, min(self.spec.max_height, content_height))
         menu.resize(self.width, self.body_full_height)
         return menu
 
@@ -308,9 +309,11 @@ class UIMenu:
         """Write a widget change into the shared config store."""
         self._store.set(config_id, value)
         for tool in self.ui_tools:
-            if tool.config_id == config_id:
+            if tool.spec.config_id == config_id:
                 tool.refreshTitle(self._store.get(config_id))
                 break
+        if self._on_config_change is not None:
+            self._on_config_change(config_id)
 
 
 class UIManager:
@@ -340,6 +343,7 @@ class UIManager:
         self.active_tutorial: Tutorial | None = None
 
         self.menus: list[UIMenu] = []
+        self._config_tools: dict[str, ConfigWidget] = {}
         tutorial_actions = [
             (spec, partial(self.openTutorial, index))
             for index, spec in enumerate(tutorial_specs)
@@ -347,22 +351,53 @@ class UIManager:
         for menu_spec in UI_MENUS:
             specs = [spec for spec in widget_specs if spec.menu == menu_spec.name]
             actions = tutorial_actions if menu_spec.name == "tutorials" else None
-            menu = UIMenu(menu_spec, store, specs, actions)
+            menu = UIMenu(
+                menu_spec,
+                store,
+                specs,
+                actions,
+                on_config_change=self._onConfigChange,
+            )
             self.menus.append(menu)
+            for tool in menu.ui_tools:
+                self._config_tools[tool.spec.config_id] = tool
         self.field_arrow_bounds = self._readFieldArrowBounds()
+        self._refreshB1Limit()
         _cacheTooltipSurfaces(spec.description for spec in widget_specs)
 
         self._layout()
         self._updateTick()
 
     def _readFieldArrowBounds(self) -> tuple[float, float]:
-        """Return the upper `b_z` and `b_1` slider bounds from the built widgets."""
-        limits: dict[str, float] = {}
-        for menu in self.menus:
-            for tool in menu.ui_tools:
-                if tool.config_id in ("physics.b_z", "physics.b_1"):
-                    limits[tool.config_id] = float(tool.widget._range_values[-1])
-        return limits["physics.b_z"], limits["physics.b_1"]
+        """Return the static upper `b_z` and `b_1` bounds from the widget specs."""
+        return (
+            float(self._config_tools["physics.b_z"].spec.valid_values[-1]),
+            float(self._config_tools["physics.b_1"].spec.valid_values[-1]),
+        )
+
+    def _onConfigChange(self, config_id: str) -> None:
+        """Refresh dependent limits after one on-demand widget change."""
+        if config_id == "physics.b_z":
+            self._refreshB1Limit()
+
+    def _refreshB1Limit(self) -> None:
+        """Apply the B1 slider cap derived from the current B_z and ratio."""
+        tool = self._config_tools["physics.b_1"]
+        base_upper = float(tool.spec.valid_values[-1])
+        b_z = float(self.store.get("physics.b_z"))
+        ratio = float(self.store.get("physics.b_1_max_ratio"))
+        self.setLimit("physics.b_1", b1UpperLimit(base_upper, b_z, ratio))
+
+    def setLimit(self, config_id: str, upper: float) -> None:
+        """Update one slider's live upper bound and clamp its value immediately."""
+        tool = self._config_tools.get(config_id)
+        if tool is None or tool.spec.widget != "RangeSlider" or len(tool.spec.valid_values) != 2:
+            raise ConfigError(f"unknown continuous slider config '{config_id}'")
+        tool.setUpperLimit(upper)
+        if float(self.store.get(config_id)) > tool.upper_limit:
+            self.store.set(config_id, tool.upper_limit)
+        tool.syncFromStore(self.store)
+        self._dirty = True
 
     def openTutorial(self, index: int) -> None:
         """Open one tutorial, closing any other."""
@@ -406,9 +441,16 @@ class UIManager:
                 continue
 
             if self.editor.active:
+                edited_id = (
+                    self.editor.widget.spec.config_id
+                    if self.editor.widget is not None
+                    else ""
+                )
                 self.editor.handleEvent(event, self.store)
                 if not self.editor.active:
                     self._dirty = True
+                    if edited_id:
+                        self._onConfigChange(edited_id)
                 continue
 
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
@@ -587,9 +629,9 @@ class UIManager:
             self._hover_widget is not None
             and not self._mouse_down
             and self._hover_ticks >= UI_TOOLTIP_DELAY_TICKS
-            and self._hover_widget.description
+            and self._hover_widget.spec.description
         ):
-            self._tooltip_text = self._hover_widget.description
+            self._tooltip_text = self._hover_widget.spec.description
         else:
             self._tooltip_text = ""
 

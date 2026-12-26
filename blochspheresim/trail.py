@@ -201,6 +201,11 @@ class TrailRecorder:
         self._elapsed = 0.0
         self._now = 0.0
 
+    def clearRotating(self) -> None:
+        """Discard only the rotating-frame history without moving the sampling grid."""
+        if self._rotating is not None:
+            self._rotating.clear()
+
     def _allocate(self, capacity: int) -> None:
         """Create or resize both rings to the requested capacity, or disable them."""
         if capacity <= 0:
