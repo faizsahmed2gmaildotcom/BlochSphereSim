@@ -14,6 +14,7 @@ from .theme import UI_MENU_MAX_HEIGHTS
 
 INTERACTIVE_CONFIG_PATH = Path("interactive-configs.json")
 TUTORIAL_CONFIG_PATH = Path("tutorials.json")
+MAX_DISCRETE_SLIDER_VALUES = 10_000
 
 
 class SpecError(ValueError):
@@ -41,7 +42,10 @@ class ConfigWidgetSpec:
     display_name: str
     state_texts: tuple[str, str]
     description: str = ""
-    step: float | None = None
+    step: float | int | None = None
+    scaling: str = "linear"
+    dtype: str = "float"
+    display: str = "standard"
     input_anchor: str = "value"
     input_offset: tuple[int, int] = (0, 0)
     input_size: tuple[int, int] = (72, 24)
@@ -160,7 +164,12 @@ def _parseConfigWidget(entry: dict[str, Any], store: ConfigStore) -> ConfigWidge
         raise SpecError(str(error)) from error
 
     state_texts: list[str] = entry.get("state-texts", ["", ""])
+    scaling = "linear"
+    dtype = "float"
+    display = "standard"
     if widget == "ToggleSwitch":
+        if any(key in entry for key in ("scaling", "dtype", "display")):
+            raise SpecError("only 'RangeSlider' widgets support 'scaling', 'dtype' and 'display'")
         if valid_values != [False, True]:
             raise SpecError("'ToggleSwitch' widget 'valid-values' must be '[\"false\", \"true\"]'")
         valid = (False, True)
@@ -171,20 +180,12 @@ def _parseConfigWidget(entry: dict[str, Any], store: ConfigStore) -> ConfigWidge
             raise SpecError(f"'state-texts': expected list of length 2, found length {len(state_texts)} '{state_texts}'")
         if not all(map(lambda st: isinstance(st, str), state_texts)):
             raise SpecError(f"'state-texts': expected list of strings, found \"{state_texts}\"")
+        step = _parseOptionalStep(entry)
     else:
-        valid = tuple(_asNumber(value) for value in valid_values)
-        if len(valid) == 2 and valid[0] >= valid[1]:
-            raise SpecError("continuous slider range must be increasing")
-        if len(valid) > 2 and any(left >= right for left, right in zip(valid, valid[1:])):
-            raise SpecError("discrete slider values must be strictly increasing")
+        scaling, dtype, display = _parseSliderOptions(entry)
+        valid, step = _parseSliderRange(entry, valid_values, scaling, dtype, display)
         if "state-texts" in entry:
             raise SpecError("only 'ToggleSwitch' widgets can have 'state-texts'")
-
-    step = entry.get("step")
-    if step is not None:
-        step = _asNumber(step)
-        if step <= 0:
-            raise SpecError("'step' must be positive")
 
     anchor = entry.get("input-anchor", "value")
     if anchor not in ("value", "widget"):
@@ -214,10 +215,112 @@ def _parseConfigWidget(entry: dict[str, Any], store: ConfigStore) -> ConfigWidge
         state_texts=(state_texts[0], state_texts[1]),
         description=description,
         step=step,
+        scaling=scaling,
+        dtype=dtype,
+        display=display,
         input_anchor=anchor,
         input_offset=offset,
         input_size=size,
     )
+
+
+def _parseSliderOptions(entry: dict[str, Any]) -> tuple[str, str, str]:
+    """Validate and return the slider's scaling, dtype, and display mode."""
+    scaling = entry.get("scaling", "linear")
+    dtype = entry.get("dtype", "float")
+    display = entry.get("display", "standard")
+
+    if scaling not in ("linear", "logarithmic"):
+        raise SpecError(f"unsupported scaling '{scaling}'")
+    if dtype not in ("int", "float"):
+        raise SpecError(f"unsupported dtype '{dtype}'")
+    if display not in ("standard", "scientific"):
+        raise SpecError(f"unsupported display '{display}'")
+    return scaling, dtype, display
+
+
+def _parseSliderRange(
+    entry: dict[str, Any],
+    raw_values: list[Any],
+    scaling: str,
+    dtype: str,
+    display: str,
+) -> tuple[tuple[Any, ...], float | int | None]:
+    """Validate slider values and step, returning canonical values and step."""
+    if dtype == "int":
+        return _parseIntSliderRange(entry, raw_values, scaling, display)
+
+    values = tuple(_asNumber(value) for value in raw_values)
+    if scaling == "logarithmic":
+        if len(values) != 2 or values[0] <= 0 or values[0] >= values[1]:
+            raise SpecError("logarithmic slider requires two positive increasing bounds")
+    elif len(values) == 2 and values[0] >= values[1]:
+        raise SpecError("continuous slider range must be increasing")
+    elif len(values) > 2 and any(left >= right for left, right in zip(values, values[1:])):
+        raise SpecError("discrete slider values must be strictly increasing")
+    return values, _parseOptionalStep(entry)
+
+
+def _parseIntSliderRange(
+    entry: dict[str, Any],
+    raw_values: list[Any],
+    scaling: str,
+    display: str,
+) -> tuple[tuple[int, ...], int | None]:
+    """Validate an integer slider's range, step, and display mode."""
+    if len(raw_values) != 2 or not all(_isInteger(value) for value in raw_values):
+        raise SpecError("'valid-values' must contain exactly two integers for dtype 'int'")
+    start, stop = raw_values
+    if start >= stop:
+        raise SpecError("integer slider range must be increasing")
+
+    if scaling == "linear":
+        if display == "scientific":
+            raise SpecError("scientific display requires logarithmic scaling for integer sliders")
+        step = entry.get("step")
+        if step is None:
+            raise SpecError("'step' is required for integer linear sliders")
+        if not _isInteger(step):
+            raise SpecError("'step' must be an integer for integer sliders")
+        if step <= 0:
+            raise SpecError("'step' must be positive")
+        count = len(range(start, stop, step))
+        if count < 2:
+            raise SpecError("discrete slider requires at least two values")
+        if count > MAX_DISCRETE_SLIDER_VALUES:
+            raise SpecError(
+                f"discrete slider cannot have more than {MAX_DISCRETE_SLIDER_VALUES} values"
+            )
+        return tuple(range(start, stop, step)), step
+
+    if entry.get("step") is not None:
+        raise SpecError("'step' is not allowed for integer logarithmic sliders")
+    if start < 0:
+        raise SpecError("logarithmic integer exponents must be non-negative")
+    count = stop - start
+    if count < 2:
+        raise SpecError("discrete slider requires at least two values")
+    if count > MAX_DISCRETE_SLIDER_VALUES:
+        raise SpecError(
+            f"discrete slider cannot have more than {MAX_DISCRETE_SLIDER_VALUES} values"
+        )
+    return tuple(10 ** exponent for exponent in range(start, stop)), None
+
+
+def _parseOptionalStep(entry: dict[str, Any]) -> float | None:
+    """Validate and return an optional positive step."""
+    step = entry.get("step")
+    if step is None:
+        return None
+    step = _asNumber(step)
+    if step <= 0:
+        raise SpecError("'step' must be positive")
+    return step
+
+
+def _isInteger(value: Any) -> bool:
+    """Return whether a JSON value is an integer and not a boolean."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _readJsonList(path: Path, label: str) -> list[Any]:

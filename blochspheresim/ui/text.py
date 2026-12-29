@@ -25,8 +25,13 @@ ColorType = tuple[int, int, int, int]
 UI_FONT_NAME = "dejavusans"
 
 
-def formatSig(value: float, sf: int = 3) -> str:
+def formatSig(value: float | int, sf: int = 3) -> str:
     """Format a number with the requested number of significant figures."""
+    if isinstance(value, int):
+        if value == 0:
+            return "0"
+        return f"{round(value, sf - int(math.log10(abs(value))) - 1)}"
+
     if value == 0:
         return f"{0:.{sf - 1}f}"
 
@@ -40,6 +45,27 @@ def formatSig(value: float, sf: int = 3) -> str:
 def formatDec(value: float, dp: int = 3) -> str:
     """Format a number with the requested number of decimal places."""
     return f"{value:.{dp}f}"
+
+
+def formatDisplay(value: float | int, dtype: str = "float", display: str = "standard",
+                  dp: int = 3) -> str:
+    """Format a slider value according to its configured dtype and display mode."""
+    if dtype == "int":
+        if display == "scientific":
+            return _formatScientificInt(int(value))
+        return str(int(value))
+    if display == "scientific":
+        return f"{float(value):.3e}"
+    return formatDec(float(value), dp)
+
+
+def _formatScientificInt(value: int) -> str:
+    """Format an integer-valued power of ten as compact scientific e-notation."""
+    if value == 0:
+        return "0"
+    digits = str(abs(value))
+    sign = "-" if value < 0 else ""
+    return f"{sign}{digits[0]}e{len(digits) - 1}"
 
 
 def mathSurface(text: str, font_size: int, color: ColorType) -> pygame.Surface:

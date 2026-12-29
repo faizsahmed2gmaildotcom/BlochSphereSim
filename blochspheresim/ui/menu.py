@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
+import math
 from typing import Any, Callable
 
 import pygame
@@ -285,17 +286,31 @@ class UIMenu:
                 width=max(80, self.width - 2 * UI_PADDING - title_width - 110),
             )
         else:
-            lower = float(spec.valid_values[0])
-            upper = float(spec.valid_values[-1])
-            step = spec.step if spec.step is not None else (upper - lower) / 100.0
-            current = max(lower, min(upper, float(value)))
-            title = f"{spec.display_name}  {formatSig(current)}"
+            if spec.dtype == "int":
+                count = len(spec.valid_values)
+                range_values = tuple(range(count)) if count > 2 else (0, 1)
+                current = 0
+                step = 1
+            else:
+                lower = float(spec.valid_values[0])
+                upper = float(spec.valid_values[-1])
+                if spec.scaling == "logarithmic":
+                    lower, upper = math.log10(lower), math.log10(upper)
+                    current = math.log10(
+                        max(
+                            float(spec.valid_values[0]),
+                            min(float(spec.valid_values[-1]), float(value)),
+                        )
+                    )
+                else:
+                    current = max(lower, min(upper, float(value)))
+                range_values = (lower, upper)
+                step = spec.step if spec.step is not None else (upper - lower) / 100.0
             widget = menu.add.range_slider(
-                title,
+                "",
                 current,
-                (lower, upper),
+                range_values,
                 increment=step,
-                value_format=formatSig,
                 range_text_value_enabled=False,
                 slider_text_value_enabled=False,
                 range_margin=(10, 0),
@@ -303,13 +318,15 @@ class UIMenu:
                 width=max(100, self.width - 2 * UI_PADDING - title_width - 90),
             )
         tool = ConfigWidget(spec, widget)
-        tool.refreshTitle(value)
+        tool.syncFromStore(store)
         return tool
 
     def _onWidgetChange(self, config_id: str, value: Any) -> None:
         """Write a widget change into the shared config store."""
-        self._store.set(config_id, value)
         tool = self.ui_tools.get(config_id)
+        if tool is not None:
+            value = tool.configValue(value)
+        self._store.set(config_id, value)
         if tool is not None:
             tool.refreshTitle(self._store.get(config_id))
         if self._on_config_change is not None:
@@ -391,7 +408,12 @@ class UIManager:
         section = config_id.split(".", 1)[0]
         menu = self.menus.get(section)
         tool = menu.ui_tools.get(config_id) if menu is not None else None
-        if tool is None or tool.spec.widget != "RangeSlider" or len(tool.spec.valid_values) != 2:
+        if (
+            tool is None
+            or tool.spec.widget != "RangeSlider"
+            or tool.spec.dtype == "int"
+            or len(tool.spec.valid_values) != 2
+        ):
             raise ConfigError(f"unknown continuous slider config '{config_id}'")
         tool.setUpperLimit(upper)
         if float(self.store.get(config_id)) > tool.upper_limit:

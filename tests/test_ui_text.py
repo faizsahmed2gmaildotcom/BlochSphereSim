@@ -7,7 +7,7 @@ import unittest
 import pygame
 
 from blochspheresim.ui.hit import scrollPercentFromThumb, scrollbarThumb
-from blochspheresim.ui.text import formatSig, formatDec
+from blochspheresim.ui.text import formatSig, formatDec, formatDisplay
 
 
 class FormatSigDecTest(unittest.TestCase):
@@ -48,6 +48,22 @@ class FormatSigDecTest(unittest.TestCase):
     def testCustomDecimalPlaces(self):
         """Support a wider precision for the inline editor."""
         self.assertEqual(formatDec(1.23456789, 6), "1.234568")
+
+
+class FormatDisplayTest(unittest.TestCase):
+    """Widget values render in their configured dtype and display mode."""
+
+    def testStandardFormats(self) -> None:
+        """Show floats with decimals and integers without them."""
+        self.assertEqual(formatDisplay(1.2345, "float", "standard"), "1.234")
+        self.assertEqual(formatDisplay(1.23456, "float", "standard", 4), "1.2346")
+        self.assertEqual(formatDisplay(1000000, "int", "standard"), "1000000")
+
+    def testScientificFormats(self) -> None:
+        """Use e-notation for floats and compact powers for integers."""
+        self.assertEqual(formatDisplay(1e6, "float", "scientific"), "1.000e+06")
+        self.assertEqual(formatDisplay(10 ** 6, "int", "scientific"), "1e6")
+        self.assertEqual(formatDisplay(1, "int", "scientific"), "1e0")
 
 
 class ScrollbarTest(unittest.TestCase):

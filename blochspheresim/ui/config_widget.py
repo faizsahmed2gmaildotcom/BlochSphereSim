@@ -8,9 +8,10 @@ from typing import Any
 import pygame
 import pygame_menu
 
+from ..config import ConfigError
 from .config_store import ConfigStore
 from .specs import ConfigWidgetSpec
-from .text import formatDec, uiFont
+from .text import formatDisplay, uiFont
 from .theme import (
     UI_ACCENT,
     UI_EDITOR_BACKGROUND,
@@ -36,11 +37,21 @@ class ConfigWidget:
         self.layer = 0
         self.value_label = ""
         if spec.widget == "RangeSlider":
-            self.lower_limit = float(spec.valid_values[0])
-            self.upper_limit = float(spec.valid_values[-1])
+            self.lower_limit = spec.valid_values[0]
+            self.upper_limit = spec.valid_values[-1]
+            self._is_discrete = spec.dtype == "int"
+            self._is_log = spec.scaling == "logarithmic"
+            self._log_values = (
+                tuple(math.log10(value) for value in spec.valid_values)
+                if self._is_discrete and self._is_log
+                else ()
+            )
         else:
             self.lower_limit = 0.0
             self.upper_limit = 1.0
+            self._is_discrete = False
+            self._is_log = False
+            self._log_values = ()
 
     def getRect(self) -> pygame.Rect:
         """Return the widget's current screen rectangle."""
@@ -90,15 +101,66 @@ class ConfigWidget:
             self.widget.set_value(1 if bool(value) else 0)
             return
 
-        self.widget.set_value(self.clampValue(float(value)))
-        self.refreshTitle(value)
+        snapped = self.snapValue(value)
+        if snapped != value:
+            store.set(self.spec.config_id, snapped)
+        self.widget.set_value(self.widgetValue(snapped))
+        self.refreshTitle(snapped)
+
+    def widgetValue(self, value: Any) -> float | int:
+        """Convert a config value into the slider's internal domain."""
+        if self.spec.widget != "RangeSlider":
+            return value
+        if self._is_discrete:
+            return self.discreteIndex(value)
+        if self._is_log:
+            return math.log10(self.clampValue(float(value)))
+        return self.clampValue(float(value))
+
+    def configValue(self, raw_value: float | int) -> Any:
+        """Convert a slider's internal value into a config value."""
+        if self.spec.widget != "RangeSlider":
+            return raw_value
+        if self._is_discrete:
+            index = max(0, min(len(self.spec.valid_values) - 1, int(round(float(raw_value)))))
+            return self.spec.valid_values[index]
+        if self._is_log:
+            return self.clampValue(10.0 ** float(raw_value))
+        return float(raw_value)
+
+    def snapValue(self, value: Any) -> Any:
+        """Clamp and snap a config value to the slider's allowed values."""
+        if self.spec.widget != "RangeSlider":
+            return value
+        if self._is_discrete:
+            return self.spec.valid_values[self.discreteIndex(value)]
+        return self.clampValue(float(value))
+
+    def discreteIndex(self, value: Any) -> int:
+        """Return the index of the discrete slider value nearest to a number."""
+        values = self.spec.valid_values
+        if self._is_log:
+            target = math.log10(value) if value > 0 else -math.inf
+            return min(
+                range(len(values)),
+                key=lambda index: abs(self._log_values[index] - target),
+            )
+        return min(range(len(values)), key=lambda index: abs(values[index] - value))
 
     def setUpperLimit(self, upper: float) -> None:
         """Replace the slider's live upper bound without changing its lower bound."""
         if self.spec.widget != "RangeSlider":
             return
+        if self._is_discrete:
+            raise ConfigError("discrete sliders do not support live upper limits")
         self.upper_limit = max(self.lower_limit, float(upper))
-        self.widget._range_values = (self.lower_limit, self.upper_limit)
+        if self._is_log:
+            self.widget._range_values = (
+                math.log10(self.lower_limit),
+                math.log10(self.upper_limit),
+            )
+        else:
+            self.widget._range_values = (self.lower_limit, self.upper_limit)
 
     def clampValue(self, value: float) -> float:
         """Clamp a numeric value into the slider's current effective range."""
@@ -108,7 +170,12 @@ class ConfigWidget:
         """Show the current numeric value in the slider title."""
         if self.spec.widget != "RangeSlider":
             return
-        self.value_label = formatDec(float(value))
+        self.value_label = formatDisplay(
+            value,
+            self.spec.dtype,
+            self.spec.display,
+            3,
+        )
         self.widget.set_title(f"{self.spec.display_name}  {self.value_label}")
 
 
@@ -127,10 +194,15 @@ class InlineEditor:
 
     def open(self, widget: ConfigWidget, store: ConfigStore) -> None:
         """Open the editor over a widget with its current numeric value."""
-        value = float(store.get(widget.spec.config_id))
+        value = store.get(widget.spec.config_id)
         self.widget = widget
         self.rect = widget.editorRect()
-        self.text = formatDec(value, 4)
+        self.text = formatDisplay(
+            value,
+            widget.spec.dtype,
+            widget.spec.display,
+            4,
+        )
         self.caret = len(self.text)
         self.anchor = 0
         self.error = False
@@ -177,8 +249,11 @@ class InlineEditor:
         if widget is None:
             return False
 
-        if widget.spec.widget == "RangeSlider" and len(widget.spec.valid_values) == 2:
-            value = widget.clampValue(value)
+        if widget.spec.widget == "RangeSlider":
+            if widget.spec.dtype == "int":
+                value = int(widget.snapValue(value))
+            elif len(widget.spec.valid_values) == 2:
+                value = widget.clampValue(value)
 
         try:
             store.set(widget.spec.config_id, value)
