@@ -8,16 +8,16 @@ bloch_visuals:
   label_offset: 0.1         # fraction of the sphere radius beyond the surface
   font_size: 20
   max_frame_rate: 60        # graphical FPS cap
-  trail_solid_duration: 1.5       # simulated seconds of fully opaque trail behind the vector
-  trail_fading_duration: 0.5      # simulated seconds fading linearly to transparent
+  trail_solid_duration: 2.25      # simulated seconds of fully opaque trail behind the vector
+  trail_fading_duration: 0.75     # simulated seconds fading linearly to transparent
   trail_sample_interval: 0.0167   # simulated seconds between trail points; 0 durations disable
 
 axis_arrow:
   b_z_length_multiplier: 1.0      # 0..1; scales the normalized z-field arrow
-  b_1_length_multiplier: 1.0      # 0..1; scales the normalized XY-field arrow
-  cylinder_thickness: 0.01        # cylinder radius in sphere-radius units
-  cone_thickness: 0.02            # cone base radius in sphere-radius units
-  cylinder_cone_ratio: 3.0        # cylinder length / cone length
+  b_1_length_multiplier: 0.67     # 0..1; scales the normalized XY-field arrow
+  cylinder_thickness: 0.0125      # cylinder radius in sphere-radius units
+  cone_thickness: 0.025           # cone base radius in sphere-radius units
+  cylinder_cone_ratio: 4.0        # cylinder length / cone length
 
 controls:
   pan_sensitivity: 5.0      # radians of orbit per pixel of middle-drag
@@ -33,6 +33,7 @@ physics:
   b_1_max_ratio: 0.1        # slider cap: b_1 <= |b_z| * ratio; must be > 0
   rf_phase: 0.0             # RF phase in radians; pi/2 drives about the -y' axis
   integration_steps_per_period: 512   # full model only; at least 16
+  n_nuclei: 1000000
   ref_frame: false
 
 engine:

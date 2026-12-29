@@ -446,9 +446,7 @@ class Renderer:
         self._ensureArrowBuffer(len(data))
         self._arrow_buffer.write(data)
         self._line_program["u_mvp"].write(toGlBytes(view_projection))
-        self._context.depth_mask = False
-        self._arrow_vao.render(moderngl.TRIANGLES)
-        self._context.depth_mask = True
+        self._arrow_vao.render(moderngl.TRIANGLES, vertices=len(vertices) // 7)
 
     def _ensureArrowBuffer(self, byte_count: int) -> None:
         """Allocate or grow the dynamic arrow vertex buffer when needed."""
@@ -470,6 +468,8 @@ class Renderer:
         """Build interleaved triangle vertices for the cylinder-and-cone arrows."""
         vertices: list[float] = []
         for arrow in arrows:
+            if arrow.length == 0.0:
+                continue
             self._appendArrowVertices(vertices, arrow)
         return vertices
 

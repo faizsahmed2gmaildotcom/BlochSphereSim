@@ -7,7 +7,8 @@ import unittest
 
 from blochspheresim.bloch_state import BlochState
 from blochspheresim.config import AxisArrow
-from blochspheresim.field_arrows import FieldArrows
+from blochspheresim.field_arrows import FieldArrow, FieldArrows
+from blochspheresim.renderer import Renderer
 
 
 def _unit(vector: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -122,6 +123,25 @@ class FieldArrowVisibilityTest(FieldArrowTestCase):
                 for rotating in (False, True):
                     families = {arrow.family for arrow in arrows.getArrows(rotating)}
                     self.assertEqual(families, expected)
+
+
+class FieldArrowRenderVisibilityTest(unittest.TestCase):
+    """Zero-length arrows emit no render geometry."""
+
+    def testZeroLengthArrowProducesNoVertices(self) -> None:
+        """Hide an arrow whose length is exactly zero at the render boundary."""
+        renderer = Renderer.__new__(Renderer)
+        arrow = FieldArrow(
+            family="xy",
+            center=(0.0, 0.0, 0.0),
+            axis=(1.0, 0.0, 0.0),
+            length=0.0,
+            cylinder_thickness=0.01,
+            cone_thickness=0.02,
+            cylinder_cone_ratio=3.0,
+            alpha=0.25,
+        )
+        self.assertEqual(renderer._buildArrowVertices([arrow]), [])
 
 
 class FieldArrowLabXyTest(FieldArrowTestCase):

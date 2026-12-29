@@ -8,7 +8,7 @@ import math
 from .bloch_state import BlochState
 from .config import AxisArrow
 
-ARROW_OPACITY = 0.67
+ARROW_OPACITY = 0.25
 FAMILIES = ("z", "xy")
 FRAMES = ("lab", "rotating")
 

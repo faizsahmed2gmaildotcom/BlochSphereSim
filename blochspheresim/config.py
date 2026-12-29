@@ -69,6 +69,7 @@ class Physics:
     b_1: float = 0.3
     b_1_max_ratio: float = 0.1
     rf_phase: float = 0.0
+    n_nuclei: int = 10 ** 6
     integration_steps_per_period: int = 512
     ref_frame: bool = False
 
