@@ -66,6 +66,7 @@ class InteractiveConfigTest(unittest.TestCase):
                         "widget": "ToggleSwitch",
                         "valid-values": ["false", "true"],
                         "display-name": "RWA",
+                        "state-texts": ["OFF", "ON"],
                     }
                 ],
             )
@@ -163,7 +164,7 @@ class InteractiveConfigTest(unittest.TestCase):
                 dtype="int",
                 scaling="logarithmic",
                 display="scientific",
-                **{"value-name": "n_nuclei", "valid-values": [1, 4]},
+                **{"value-name": "integration_steps_per_period", "valid-values": [1, 4]},
             )
         )
         self.assertEqual(spec.valid_values, (10, 100, 1000))
@@ -232,6 +233,144 @@ class InteractiveConfigTest(unittest.TestCase):
         }
         with self.assertRaises(SpecError):
             self._loadOne(entry)
+
+
+class UpperBoundSpecTest(unittest.TestCase):
+    """Dynamic upper-bound formulas parse safely and validate their graph."""
+
+    def setUp(self) -> None:
+        """Create a store with default numeric and toggle values."""
+        self.store = ConfigStore(buildConfig({}))
+
+    def _load(self, entries: list[dict]) -> object:
+        """Load entries from a temporary JSON file."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = _writeJson(directory, "interactive-configs.json", entries)
+            return loadInteractiveConfigs(self.store, path)
+
+    def _slider(self, menu: str, name: str, **overrides: object) -> dict:
+        """Build one continuous slider entry."""
+        entry = {
+            "menu": menu,
+            "value-name": name,
+            "widget": "RangeSlider",
+            "valid-values": [0.0, 100.0],
+            "display-name": name,
+        }
+        entry.update(overrides)
+        return entry
+
+    def testValidFormulaParsesAndEvaluates(self) -> None:
+        """Parse config references, abs, signs, precedence, and parentheses."""
+        specs = self._load(
+            [
+                self._slider("physics", "b_z", **{"valid-values": [0.0, 10.0]}),
+                self._slider("physics", "b_1", **{"upper-bound": "abs(-physics.b_z / 10) + (2 - 1) * .5"}),
+            ]
+        )
+        rule = specs[1].upper_bound
+        self.assertEqual(rule.dependencies, ("physics.b_z",))
+        self.assertAlmostEqual(rule.compute({"physics.b_z": -4.0}), 0.9)
+
+    def testMalformedFormulasRejected(self) -> None:
+        """Reject unsupported syntax, identifiers, calls, and non-strings."""
+        formulas = [
+            "physics.b_z ** 2",
+            "val * 2",
+            "min(physics.b_z, 3)",
+            "physics.b_z /",
+            "(physics.b_z",
+            "physics.b_z.real",
+            "physics.b_z == 1",
+            "",
+            5,
+        ]
+        for formula in formulas:
+            with self.subTest(formula=formula):
+                entry = self._slider("physics", "b_1", **{"upper-bound": formula})
+                with self.assertRaises(SpecError):
+                    self._load(
+                        [
+                            self._slider("physics", "b_z", **{"valid-values": [0.0, 10.0]}),
+                            entry,
+                        ]
+                    )
+
+    def testTargetMustBeContinuousFloatSlider(self) -> None:
+        """Reject bounds on toggles and integer sliders."""
+        toggle = {
+            "menu": "engine",
+            "value-name": "rwa",
+            "widget": "ToggleSwitch",
+            "display-name": "RWA",
+            "state-texts": ["OFF", "ON"],
+            "upper-bound": "physics.b_z",
+        }
+        int_slider = self._slider(
+            "physics",
+            "gamma",
+            dtype="int",
+            **{"valid-values": [1, 5], "step": 1, "upper-bound": "physics.b_z"},
+        )
+        for entry in (toggle, int_slider):
+            with self.subTest(entry=entry):
+                with self.assertRaises(SpecError):
+                    self._load(
+                        [
+                            self._slider("physics", "b_z", **{"valid-values": [0.0, 10.0]}),
+                            entry,
+                        ]
+                    )
+
+    def testUnknownUnwidgetedAndNonNumericSourcesRejected(self) -> None:
+        """Reject references without a numeric slider widget."""
+        cases = [
+            "physics.missing",
+            "physics.integration_steps_per_period",
+            "engine.rwa",
+        ]
+        for dependency in cases:
+            with self.subTest(dependency=dependency):
+                entries = [
+                    self._slider("physics", "b_z", **{"valid-values": [0.0, 10.0]}),
+                    self._slider("physics", "b_1", **{"upper-bound": dependency}),
+                ]
+                if dependency == "engine.rwa":
+                    entries.append(
+                        {
+                            "menu": "engine",
+                            "value-name": "rwa",
+                            "widget": "ToggleSwitch",
+                            "display-name": "RWA",
+                            "state-texts": ["OFF", "ON"],
+                        }
+                    )
+                with self.assertRaises(SpecError):
+                    self._load(entries)
+
+    def testSelfReferenceAndCyclesRejected(self) -> None:
+        """Reject formulas that depend on themselves directly or transitively."""
+        with self.assertRaises(SpecError) as context:
+            self._load(
+                [self._slider("physics", "b_1", **{"upper-bound": "physics.b_1 * 2"})]
+            )
+        self.assertIn("itself", str(context.exception))
+
+        with self.assertRaises(SpecError) as context:
+            self._load(
+                [
+                    self._slider("physics", "b_1", **{"upper-bound": "physics.b_z"}),
+                    self._slider("physics", "b_z", **{"upper-bound": "physics.b_1"}),
+                ]
+            )
+        self.assertIn("cyclic", str(context.exception))
+
+    def testRepositoryConfigDefinesB1AndT2Bounds(self) -> None:
+        """The shipped JSON wires B1 to Bz/10 and T2 to 2*T1."""
+        WidgetSpec = loadInteractiveConfigs(self.store, Path("interactive-configs.json"))
+        specs = {spec.config_id: spec for spec in WidgetSpec}
+        self.assertEqual(specs["physics.b_1"].upper_bound.expression, "physics.b_z / 10")
+        self.assertEqual(specs["physics.t2"].upper_bound.expression, "physics.t1 * 2")
 
 
 class TutorialSpecTest(unittest.TestCase):

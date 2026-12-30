@@ -5,11 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ..config import ConfigError
 from .config_store import ConfigStore
 from .theme import UI_MENU_MAX_HEIGHTS
+from .upper_bound import UpperBoundRule, parseUpperBound
 
 
 INTERACTIVE_CONFIG_PATH = Path("interactive-configs.json")
@@ -42,6 +43,8 @@ class ConfigWidgetSpec:
     display_name: str
     state_texts: tuple[str, str]
     description: str = ""
+    on_change: Callable[[], None] | None = None
+    upper_bound: UpperBoundRule | None = None
     step: float | int | None = None
     scaling: str = "linear"
     dtype: str = "float"
@@ -82,6 +85,7 @@ def loadInteractiveConfigs(
     raw = _readJsonList(path, "interactive-configs.json")
     errors: list[str] = []
     specs: list[ConfigWidgetSpec] = []
+    indexed_specs: list[tuple[int, ConfigWidgetSpec]] = []
     seen: set[str] = set()
 
     for index, entry in enumerate(raw):
@@ -96,6 +100,9 @@ def loadInteractiveConfigs(
             continue
         seen.add(spec.config_id)
         specs.append(spec)
+        indexed_specs.append((index, spec))
+
+    errors.extend(_validateUpperBounds(indexed_specs))
 
     if errors:
         raise SpecError("invalid interactive-configs.json:\n" + "\n".join(errors))
@@ -170,7 +177,13 @@ def _parseConfigWidget(entry: dict[str, Any], store: ConfigStore) -> ConfigWidge
     if widget == "ToggleSwitch":
         if any(key in entry for key in ("scaling", "dtype", "display")):
             raise SpecError("only 'RangeSlider' widgets support 'scaling', 'dtype' and 'display'")
-        if valid_values != [False, True]:
+        try:
+            normalized_values = [_asBool(value) for value in valid_values]
+        except SpecError as error:
+            raise SpecError(
+                "'ToggleSwitch' widget 'valid-values' must be '[\"false\", \"true\"]'"
+            ) from error
+        if normalized_values != [False, True]:
             raise SpecError("'ToggleSwitch' widget 'valid-values' must be '[\"false\", \"true\"]'")
         valid = (False, True)
 
@@ -206,6 +219,19 @@ def _parseConfigWidget(entry: dict[str, Any], store: ConfigStore) -> ConfigWidge
     if not isinstance(description, str):
         raise SpecError("'description' must be a string")
 
+    upper_bound = None
+    if "upper-bound" in entry:
+        if not (
+            widget == "RangeSlider"
+            and dtype == "float"
+            and len(valid) == 2
+        ):
+            raise SpecError("only continuous float sliders support 'upper-bound'")
+        try:
+            upper_bound = parseUpperBound(entry["upper-bound"])
+        except ValueError as error:
+            raise SpecError(f"invalid 'upper-bound': {error}") from error
+
     return ConfigWidgetSpec(
         menu=menu,
         config_id=config_id,
@@ -214,6 +240,7 @@ def _parseConfigWidget(entry: dict[str, Any], store: ConfigStore) -> ConfigWidge
         display_name=display_name,
         state_texts=(state_texts[0], state_texts[1]),
         description=description,
+        upper_bound=upper_bound,
         step=step,
         scaling=scaling,
         dtype=dtype,
@@ -222,6 +249,63 @@ def _parseConfigWidget(entry: dict[str, Any], store: ConfigStore) -> ConfigWidge
         input_offset=offset,
         input_size=size,
     )
+
+
+def _validateUpperBounds(indexed_specs: list[tuple[int, ConfigWidgetSpec]]) -> list[str]:
+    """Validate upper-bound references and reject self-references and cycles."""
+    errors: list[str] = []
+    specs_by_id = {spec.config_id: spec for _index, spec in indexed_specs}
+    indexes_by_id = {spec.config_id: index for index, spec in indexed_specs}
+    graph: dict[str, tuple[str, ...]] = {}
+
+    for index, spec in indexed_specs:
+        rule = spec.upper_bound
+        if rule is None:
+            continue
+        graph[spec.config_id] = rule.dependencies
+        for dependency in rule.dependencies:
+            if dependency == spec.config_id:
+                errors.append(
+                    f"entry {index}: 'upper-bound' references itself ('{dependency}')"
+                )
+                continue
+            source = specs_by_id.get(dependency)
+            if source is None:
+                errors.append(
+                    f"entry {index}: 'upper-bound' references '{dependency}', "
+                    "which has no widget"
+                )
+                continue
+            if source.widget != "RangeSlider":
+                errors.append(
+                    f"entry {index}: 'upper-bound' source '{dependency}' is not numeric"
+                )
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(config_id: str, stack: list[str]) -> None:
+        """Depth-first search for cyclic upper-bound dependencies."""
+        if config_id in visited:
+            return
+        if config_id in visiting:
+            cycle = " -> ".join(stack[stack.index(config_id):] + [config_id])
+            errors.append(
+                f"entry {indexes_by_id[config_id]}: cyclic 'upper-bound' dependency: {cycle}"
+            )
+            return
+        visiting.add(config_id)
+        stack.append(config_id)
+        for dependency in graph.get(config_id, ()):
+            if dependency != config_id and dependency in graph:
+                visit(dependency, stack)
+        stack.pop()
+        visiting.remove(config_id)
+        visited.add(config_id)
+
+    for config_id in graph:
+        visit(config_id, [])
+    return errors
 
 
 def _parseSliderOptions(entry: dict[str, Any]) -> tuple[str, str, str]:

@@ -19,7 +19,7 @@ class ConfigStore:
 
     def get(self, config_id: str) -> Any:
         """Return a value by dotted section and key."""
-        section_name, key = self._split(config_id)
+        section_name, key = self.split(config_id)
         section = getattr(self.config, section_name)
         if not hasattr(section, key):
             raise ConfigError(f"unknown config value '{config_id}'")
@@ -27,7 +27,7 @@ class ConfigStore:
 
     def set(self, config_id: str, new_value: Any) -> None:
         """Validate and apply one value, clamping finite numbers."""
-        section_name, value_name = self._split(config_id)
+        section_name, value_name = self.split(config_id)
         section = getattr(self.config, section_name)
         if not hasattr(section, value_name):
             raise ConfigError(f"unknown config value '{config_id}'")
@@ -43,7 +43,7 @@ class ConfigStore:
         self._dirty = False
         return dirty
 
-    def _split(self, config_id: str) -> tuple[str, str]:
+    def split(self, config_id: str) -> tuple[str, str]:
         """Split a dotted config ID into section and key."""
         parts = config_id.split(".")
         if len(parts) != 2 or not parts[0] or not parts[1]:

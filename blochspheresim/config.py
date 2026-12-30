@@ -67,9 +67,9 @@ class Physics:
     gamma: float = 1.0
     b_z: float = 3.0
     b_1: float = 0.3
-    b_1_max_ratio: float = 0.1
     rf_phase: float = 0.0
-    n_nuclei: int = 10 ** 6
+    t1: float = 1.0
+    t2: float = 1.0
     integration_steps_per_period: int = 512
     ref_frame: bool = False
 
@@ -186,13 +186,6 @@ def computeTrailCapacity(visuals: BlochVisuals) -> int:
     return min(MAX_TRAIL_POINTS, math.ceil(total / visuals.trail_sample_interval) + 2)
 
 
-def b1UpperLimit(base_upper: float, b_z: float, ratio: float) -> float:
-    """Return the B1 slider upper bound with the zero-carrier bypass and static ceiling."""
-    if b_z == 0.0:
-        return base_upper
-    return min(base_upper, abs(b_z) * ratio)
-
-
 def _buildVisuals(section: dict[str, Any]) -> BlochVisuals:
     """Validate and snap the `bloch_visuals` section."""
     defaults = BlochVisuals()
@@ -290,15 +283,13 @@ def _buildControls(section: dict[str, Any]) -> Controls:
 def _buildPhysics(section: dict[str, Any]) -> Physics:
     """Validate the `physics` section."""
     defaults = Physics()
-    b_1_max_ratio = _readFloat(section, "b_1_max_ratio", defaults.b_1_max_ratio)
-    if b_1_max_ratio <= 0.0:
-        raise ConfigError("physics.b_1_max_ratio must be greater than zero")
     return Physics(
         gamma=_readFloat(section, "gamma", defaults.gamma),
         b_z=_readFloat(section, "b_z", defaults.b_z),
         b_1=_readFloat(section, "b_1", defaults.b_1),
-        b_1_max_ratio=b_1_max_ratio,
         rf_phase=_readFloat(section, "rf_phase", defaults.rf_phase),
+        t1=_clamp(_readFloat(section, "t1", defaults.t1), 1.0, 1000.0),
+        t2=_clamp(_readFloat(section, "t2", defaults.t2), 1.0, 1000.0),
         integration_steps_per_period=max(
             MIN_INTEGRATION_STEPS,
             _readInt(section, "integration_steps_per_period", defaults.integration_steps_per_period),

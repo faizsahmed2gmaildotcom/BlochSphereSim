@@ -19,6 +19,7 @@ from .theme import (
     UI_EDITOR_PADDING,
     UI_ERROR,
     UI_FONT_SIZE,
+    UI_MUTED_TEXT,
     UI_TEXT,
 )
 
@@ -34,11 +35,18 @@ class ConfigWidget:
         """Store the widget, its spec, and its display metadata."""
         self.spec = spec
         self.widget = widget
+        self.on_change = spec.on_change
         self.layer = 0
         self.value_label = ""
+        self.label_column_width: int | None = None
+        self.value_column_width = 0
+        self.column_gap = 0
+        self.disabled = False
         if spec.widget == "RangeSlider":
             self.lower_limit = spec.valid_values[0]
             self.upper_limit = spec.valid_values[-1]
+            self._original_lower_limit = self.lower_limit
+            self._original_upper_limit = self.upper_limit
             self._is_discrete = spec.dtype == "int"
             self._is_log = spec.scaling == "logarithmic"
             self._log_values = (
@@ -49,21 +57,54 @@ class ConfigWidget:
         else:
             self.lower_limit = 0.0
             self.upper_limit = 1.0
+            self._original_lower_limit = self.lower_limit
+            self._original_upper_limit = self.upper_limit
             self._is_discrete = False
             self._is_log = False
             self._log_values = ()
+
+    def configureLayout(self, label_width: int, value_width: int, gap: int) -> None:
+        """Set fixed title columns and install the column renderer."""
+        self.label_column_width = label_width
+        self.value_column_width = value_width
+        self.column_gap = gap
+        if self.spec.widget == "RangeSlider":
+            self.widget._render_string = self._renderTitle
+
+    def _renderTitle(self, _string: str, color: Any) -> pygame.Surface:
+        """Render the label and value in fixed, left-aligned columns."""
+        if self.disabled:
+            color = UI_MUTED_TEXT
+        font = uiFont(UI_FONT_SIZE)
+        width = self.label_column_width + self.column_gap + self.value_column_width
+        surface = pygame.Surface((max(1, width), font.get_height()), pygame.SRCALPHA)
+        surface.blit(font.render(self.spec.display_name, True, color), (0, 0))
+        surface.blit(
+            font.render(self.value_label, True, color),
+            (self.label_column_width + self.column_gap, 0),
+        )
+        return surface
 
     def getRect(self) -> pygame.Rect:
         """Return the widget's current screen rectangle."""
         return self.widget.get_rect(to_real_position=True)
 
     def valueRect(self) -> pygame.Rect | None:
-        """Return the numeric value segment of the title as a rectangle."""
+        """Return the numeric value column of the title as a rectangle."""
         if self.spec.widget != "RangeSlider":
             return None
 
         rect = self.getRect()
         font = uiFont(UI_FONT_SIZE)
+        if self.label_column_width is not None:
+            padding = self.widget.get_padding() if hasattr(self.widget, "get_padding") else (0, 0, 0, 0)
+            return pygame.Rect(
+                rect.x + padding[3] + self.label_column_width + self.column_gap,
+                rect.y + (rect.height - font.get_height()) // 2,
+                self.value_column_width,
+                font.get_height(),
+            )
+
         prefix = f"{self.spec.display_name}  "
         prefix_width = font.size(prefix)[0]
         value_width = max(8, font.size(self.value_label)[0])
@@ -85,12 +126,27 @@ class ConfigWidget:
         y = anchor_rect.y + self.spec.input_offset[1]
         return pygame.Rect(x, y, self.spec.input_size[0], self.spec.input_size[1])
 
+    def setDisabled(self, disabled: bool) -> None:
+        """Toggle the disabled appearance, input lock, and clickbox on demand."""
+        disabled = bool(disabled)
+        if self.disabled == disabled:
+            return
+        self.disabled = disabled
+        self.widget.readonly = disabled
+        render = getattr(self.widget, "render", None)
+        if render is not None:
+            render()
+
     def contains(self, position: tuple[int, int]) -> bool:
-        """Return whether a point lies on the widget."""
+        """Return whether a point lies on the enabled widget."""
+        if self.disabled:
+            return False
         return self.getRect().collidepoint(position)
 
     def containsValue(self, position: tuple[int, int]) -> bool:
-        """Return whether a point lies on the numeric value label."""
+        """Return whether a point lies on the enabled numeric value label."""
+        if self.disabled:
+            return False
         value_rect = self.valueRect()
         return bool(value_rect and value_rect.collidepoint(position))
 
@@ -154,6 +210,15 @@ class ConfigWidget:
         if self._is_discrete:
             raise ConfigError("discrete sliders do not support live upper limits")
         self.upper_limit = max(self.lower_limit, float(upper))
+        if self.upper_limit <= self.lower_limit:
+            lower = self._original_lower_limit
+            original_upper = self._original_upper_limit
+            if self._is_log:
+                self.widget._range_values = (math.log10(lower), math.log10(original_upper))
+            else:
+                self.widget._range_values = (lower, original_upper)
+            self.setDisabled(True)
+            return
         if self._is_log:
             self.widget._range_values = (
                 math.log10(self.lower_limit),
@@ -161,6 +226,7 @@ class ConfigWidget:
             )
         else:
             self.widget._range_values = (self.lower_limit, self.upper_limit)
+        self.setDisabled(False)
 
     def clampValue(self, value: float) -> float:
         """Clamp a numeric value into the slider's current effective range."""

@@ -44,8 +44,11 @@ class BlochState:
         rf_phase: float = 0.0,
         rwa: bool = True,
         integration_steps_per_period: int = 512,
+        t1: float = 1.0,
+        t2: float = 1.0,
     ) -> None:
         """Create the |0> state at rest with the given field settings."""
+        self.r = 1.0
         self.theta = 0.0
         self.phi = 0.0
         self.gamma = gamma
@@ -54,6 +57,8 @@ class BlochState:
         self.rf_phase = rf_phase
         self.rwa = rwa
         self.integration_steps_per_period = integration_steps_per_period
+        self.t1 = t1
+        self.t2 = t2
         self.lab_time = 0.0
         self.frame_phase = 0.0
         self._rwa_vector = (0.0, 0.0, 1.0)
@@ -63,6 +68,8 @@ class BlochState:
         if not math.isfinite(dt) or dt <= 0.0:
             return
 
+        self.advanceT1T2(dt / 2)
+
         if self.b_z == 0.0:
             self._advanceStaticField(dt)
         elif self.rwa:
@@ -70,13 +77,32 @@ class BlochState:
         else:
             self._advanceFullAndRwa(dt)
 
+        self.advanceT1T2(dt / 2)
+
+    def advanceT1T2(self, dt: float) -> None:
+        """Apply T1 and T2 relaxation to the state over `dt` simulated seconds."""
+        sine = math.sin(self.theta)
+        cosine = math.cos(self.theta)
+        e1 = math.exp(-dt / self.t1)
+        e2 = math.exp(-dt / self.t2)
+        theta_x = 1 + (self.r * cosine - 1) * e1
+
+        self.r = math.sqrt(
+            (self.r * sine * e2) ** 2
+            + theta_x ** 2
+        )
+        self.theta = math.atan2(
+            self.r * sine * e2,
+            theta_x
+        )
+
     def getVector(self) -> tuple[float, float, float]:
         """Return the Bloch vector in the lab frame."""
         sin_theta = math.sin(self.theta)
         return (
-            sin_theta * math.cos(self.phi),
-            sin_theta * math.sin(self.phi),
-            math.cos(self.theta),
+            self.r * sin_theta * math.cos(self.phi),
+            self.r * sin_theta * math.sin(self.phi),
+            self.r * math.cos(self.theta),
         )
 
     def getDisplayVector(self, rotating: bool) -> tuple[float, float, float]:
@@ -94,6 +120,8 @@ class BlochState:
         rf_phase: float,
         rwa: bool,
         integration_steps_per_period: int,
+        t1: float = 1.0,
+        t2: float = 1.0,
     ) -> None:
         """Replace the field settings without disturbing the accumulated phases."""
         if self.rwa != rwa:
@@ -108,9 +136,12 @@ class BlochState:
         self.rf_phase = rf_phase
         self.rwa = rwa
         self.integration_steps_per_period = integration_steps_per_period
+        self.t1 = t1
+        self.t2 = t2
 
     def reset(self) -> None:
         """Return both trajectories to the |0> state with the field settings untouched."""
+        self.r = 0.0
         self.theta = 0.0
         self.phi = 0.0
         self.lab_time = 0.0
@@ -227,7 +258,7 @@ class BlochState:
         )
 
     def _setFromVector(self, vector: tuple[float, float, float]) -> None:
-        """Store a vector as theta/phi, renormalizing first."""
+        """Store a vector as theta/phi."""
         x, y, z = _normalize(vector)
         self.theta = math.acos(max(-1.0, min(1.0, z)))
         self.phi = math.atan2(y, x)

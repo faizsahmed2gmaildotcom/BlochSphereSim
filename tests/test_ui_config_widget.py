@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import unittest
 
+import pygame
+
 from blochspheresim.config import ConfigError, buildConfig
 from blochspheresim.ui.config_store import ConfigStore
 from blochspheresim.ui.config_widget import ConfigWidget
@@ -31,7 +33,7 @@ class _StubSlider:
 def _spec(
     values: tuple,
     *,
-    config_id: str = "physics.n_nuclei",
+    config_id: str = "physics.integration_steps_per_period",
     dtype: str = "int",
     scaling: str = "linear",
     display: str = "standard",
@@ -50,13 +52,31 @@ def _spec(
     )
 
 
+class _LayoutStub(_StubSlider):
+    """Slider stub exposing a screen rectangle and padding for layout tests."""
+
+    def __init__(self) -> None:
+        """Create a fixed-position stub slider."""
+        super().__init__()
+        self.rect = pygame.Rect(10, 20, 300, 32)
+        self.padding = (4, 8, 4, 8)
+
+    def get_rect(self, **_kwargs: object) -> pygame.Rect:
+        """Return the fixed outer rectangle."""
+        return self.rect
+
+    def get_padding(self) -> tuple[int, int, int, int]:
+        """Return CSS-style padding for the title origin."""
+        return self.padding
+
+
 class ConfigWidgetMappingTest(unittest.TestCase):
     """Sliders map internal widget positions to typed config values."""
 
     def testDiscreteSyncSnapsAndWritesStore(self) -> None:
         """Clamp a config value to the nearest discrete member and store it."""
         store = ConfigStore(buildConfig({}))
-        store.set("physics.n_nuclei", 2_400_000)
+        store.set("physics.integration_steps_per_period", 2_400_000)
         tool = ConfigWidget(
             _spec((1_000_000, 2_000_000, 3_000_000)),
             _StubSlider(),
@@ -64,7 +84,7 @@ class ConfigWidgetMappingTest(unittest.TestCase):
 
         tool.syncFromStore(store)
 
-        self.assertEqual(store.get("physics.n_nuclei"), 2_000_000)
+        self.assertEqual(store.get("physics.integration_steps_per_period"), 2_000_000)
         self.assertEqual(tool.widget.value, 1)
         self.assertEqual(tool.widget.title, "N  2000000")
 
@@ -94,11 +114,71 @@ class ConfigWidgetMappingTest(unittest.TestCase):
         tool.setUpperLimit(100.0)
         self.assertEqual(tool.widget._range_values, (0.0, 2.0))
 
+    def testFixedColumnsKeepValueRectStable(self) -> None:
+        """Reserve a fixed value column so dragging never shifts hit regions."""
+        pygame.font.init()
+        store = ConfigStore(buildConfig({}))
+        tool = ConfigWidget(
+            _spec((0.0, 1000.0), config_id="physics.b_z", dtype="float"),
+            _LayoutStub(),
+        )
+        tool.configureLayout(91, 97, 12)
+        tool.syncFromStore(store)
+
+        first = tool.valueRect()
+        self.assertEqual(first, pygame.Rect(10 + 8 + 91 + 12, 24, 97, 24))
+        self.assertTrue(tool.containsValue((first.right - 2, first.centery)))
+
+        store.set("physics.b_z", 999.0)
+        tool.syncFromStore(store)
+        self.assertEqual(tool.valueRect(), first)
+
     def testDiscreteSetLimitRejected(self) -> None:
         """Reject live upper bounds on discrete integer sliders."""
         tool = ConfigWidget(_spec((1, 2, 3)), _StubSlider())
         with self.assertRaises(ConfigError):
             tool.setUpperLimit(2.0)
+
+    def testEqualLimitDisablesAndRestoresOriginalRange(self) -> None:
+        """Disable a slider whose cap reaches its lower bound and restore its range."""
+        tool = ConfigWidget(
+            _spec((0.0, 1.0), config_id="physics.b_1", dtype="float"),
+            _LayoutStub(),
+        )
+        tool.syncFromStore(ConfigStore(buildConfig({})))
+        tool.value_label = "0.3"
+
+        tool.setUpperLimit(0.0)
+
+        self.assertTrue(tool.disabled)
+        self.assertTrue(tool.widget.readonly)
+        self.assertEqual(tool.upper_limit, 0.0)
+        self.assertEqual(tool.widget._range_values, (0.0, 1.0))
+        self.assertFalse(tool.contains((20, 30)))
+        self.assertFalse(tool.containsValue((20, 30)))
+
+        tool.setUpperLimit(0.5)
+
+        self.assertFalse(tool.disabled)
+        self.assertFalse(tool.widget.readonly)
+        self.assertEqual(tool.upper_limit, 0.5)
+        self.assertEqual(tool.widget._range_values, (0.0, 0.5))
+
+    def testLogEqualLimitRestoresOriginalLogRange(self) -> None:
+        """Restore the original log-domain range when a logarithmic cap collapses."""
+        tool = ConfigWidget(
+            _spec((1.0, 1000.0), config_id="physics.t2", dtype="float",
+                  scaling="logarithmic"),
+            _StubSlider(),
+        )
+
+        tool.setUpperLimit(0.0)
+        self.assertEqual(tool.widget._range_values, (0.0, 3.0))
+
+        tool.setUpperLimit(200.0)
+        self.assertFalse(tool.disabled)
+        self.assertEqual(tool.widget._range_values[0], 0.0)
+        self.assertAlmostEqual(tool.widget._range_values[1], 2.30103, places=5)
 
 
 if __name__ == "__main__":

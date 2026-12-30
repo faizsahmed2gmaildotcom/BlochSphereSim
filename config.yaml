@@ -30,10 +30,10 @@ physics:
   gamma: 1.0                # gyromagnetic ratio, rad/s per field unit
   b_z: 3.0                  # static field along z
   b_1: 0.3                  # RF field amplitude; RWA component is b_1/2
-  b_1_max_ratio: 0.1        # slider cap: b_1 <= |b_z| * ratio; must be > 0
   rf_phase: 0.0             # RF phase in radians; pi/2 drives about the -y' axis
+  t1: 100.0                 # longitudinal relaxation time T1 in seconds (1..1000)
+  t2: 100.0                 # transverse relaxation time T2 in seconds (1..1000)
   integration_steps_per_period: 512   # full model only; at least 16
-  n_nuclei: 1000000
   ref_frame: false
 
 engine:

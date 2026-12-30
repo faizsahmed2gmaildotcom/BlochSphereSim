@@ -116,6 +116,8 @@ class App:
             rf_phase=physics.rf_phase,
             rwa=config.engine.rwa,
             integration_steps_per_period=physics.integration_steps_per_period,
+            t1=physics.t1,
+            t2=physics.t2,
         )
 
     def _handleEvents(self) -> None:
@@ -206,6 +208,8 @@ class App:
             physics.rf_phase,
             config.engine.rwa,
             physics.integration_steps_per_period,
+            physics.t1,
+            physics.t2,
         )
         if rwa_changed:
             self._trails.clearRotating()

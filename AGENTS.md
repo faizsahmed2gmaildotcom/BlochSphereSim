@@ -59,11 +59,15 @@ Follow `faiz-code-style`:
 - The exact RWA trajectory is tracked at all times: while `rwa: false`, it advances as a shadow
   alongside the RK4 trajectory using the same `lab_time` and `frame_phase`. ON->OFF reseeds the full
   trajectory from the current RWA vector; OFF->ON adopts the shadow; `reset` clears both.
-- `physics.b_1_max_ratio` (finite, `> 0`) caps the live B1 slider and value at
-  `min(static slider upper, |b_z| * ratio)`, bypassing the ratio cap at `b_z == 0`, regardless of
-  `rwa`. Enforce it on demand at the UI/runtime boundary on startup and when `b_z` changes; clamp
-  widget and store immediately and never restore an old value when the cap expands. Arrow
-  normalization and config validation keep the static `valid-values` range.
+- Dynamic slider caps live in `interactive-configs.json` as `"upper-bound"` arithmetic formulas
+  referencing `<menu>.<value-name>` config IDs (e.g. `physics.b_1` uses `physics.b_z / 10`,
+  `physics.t2` uses `physics.t1 * 2`). Formulas are parsed safely at load time and may use numbers,
+  parentheses, unary `+/-`, binary `+ - * /`, and `abs(...)`. Enforce bounds at the UI boundary on
+  startup and when any referenced source changes; clamp widget and store immediately to
+  `min(static slider upper, max(static slider lower, formula))` and never restore an old value
+  when the cap expands. Reject malformed references, self-references, dependency cycles, and
+  non-continuous-float targets. Arrow normalization and config validation keep the static
+  `valid-values` range.
 - `b_z == 0` always uses the exact static-field rotation about
   `(b_1*cos(frame_phase + rf_phase), 0, 0)`, regardless of `rwa`, and freezes `frame_phase`.
 - `timespeed` scales `dt` in `App`, not in `BlochState`; Larmor and RF stay resonant.
