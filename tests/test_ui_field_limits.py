@@ -32,6 +32,12 @@ class _StubSlider:
         """Record the widget title."""
         self.title = title
 
+    def hide(self) -> None:
+        """Hide the stub widget."""
+
+    def show(self) -> None:
+        """Show the stub widget."""
+
 
 def _slider(config_id: str, valid_values: tuple[float, float]) -> ConfigWidget:
     """Build a ConfigWidget around a stub continuous RangeSlider."""
@@ -208,6 +214,36 @@ class FieldLimitTest(unittest.TestCase):
 
         self.assertAlmostEqual(self.b1_tool.upper_limit, 0.2)
         self.assertEqual(output.getvalue().count("upper-bound for physics.b_1 failed"), 1)
+
+    def testInfiniteBoundIsUncappedWithoutWarning(self) -> None:
+        """Accept +inf as an uncapped limit and preserve the +inf sentinel value."""
+        self.t1_tool.setVisible(False)
+        self.t2_tool.setVisible(False)
+        self.store.set("physics.t1", float("inf"))
+        self.store.set("physics.t2", float("inf"))
+        output = StringIO()
+        with redirect_stdout(output):
+            self.ui._refreshUpperBounds()
+
+        self.assertEqual(self.t2_tool.upper_limit, 1000.0)
+        self.assertEqual(self.store.get("physics.t2"), float("inf"))
+        self.assertEqual(output.getvalue(), "")
+
+    def testNegativeInfiniteAndNanBoundsWarnOnceAndKeepPrior(self) -> None:
+        """Keep the previous cap when a formula yields NaN or -inf."""
+        self.ui._refreshUpperBounds()
+        self.assertEqual(self.t2_tool.upper_limit, 200.0)
+        for expression, value in (("physics.t1 * 0 / 0", 100.0), ("physics.t1 * -1 / 0", 100.0)):
+            self.t2_tool.setUpperLimit(200.0)
+            self.ui._bound_rules["physics.t2"] = parseUpperBound(expression)
+            self.store.set("physics.t1", value)
+            output = StringIO()
+            with redirect_stdout(output):
+                self.ui._refreshUpperBounds()
+                self.ui._refreshUpperBounds()
+            self.assertEqual(self.t2_tool.upper_limit, 200.0)
+            self.assertEqual(output.getvalue().count("upper-bound for physics.t2 failed"), 1)
+            self.ui._bound_warnings.clear()
 
     def testDisablingSliderClosesInlineEditor(self) -> None:
         """Close the inline editor when its slider becomes disabled."""

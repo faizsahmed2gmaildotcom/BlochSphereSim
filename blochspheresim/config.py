@@ -70,6 +70,7 @@ class Physics:
     rf_phase: float = 0.0
     t1: float = 1.0
     t2: float = 1.0
+    relaxation: bool = False
     integration_steps_per_period: int = 512
     ref_frame: bool = False
 
@@ -290,6 +291,7 @@ def _buildPhysics(section: dict[str, Any]) -> Physics:
         rf_phase=_readFloat(section, "rf_phase", defaults.rf_phase),
         t1=_clamp(_readFloat(section, "t1", defaults.t1), 1.0, 1000.0),
         t2=_clamp(_readFloat(section, "t2", defaults.t2), 1.0, 1000.0),
+        relaxation=_readBool(section, "relaxation", defaults.relaxation),
         integration_steps_per_period=max(
             MIN_INTEGRATION_STEPS,
             _readInt(section, "integration_steps_per_period", defaults.integration_steps_per_period),

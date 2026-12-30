@@ -114,6 +114,22 @@ class ConfigValidationTest(unittest.TestCase):
         self.assertEqual(supplied.physics.t1, 12.5)
         self.assertEqual(supplied.physics.t2, 250.0)
 
+    def testRelaxationToggleDefaultsFalseAndParsesBoolean(self) -> None:
+        """Default relaxation off, accept booleans, and reject non-booleans."""
+        self.assertFalse(buildConfig({}).physics.relaxation)
+        self.assertTrue(buildConfig({"physics": {"relaxation": True}}).physics.relaxation)
+        self.assertFalse(buildConfig({"physics": {"relaxation": False}}).physics.relaxation)
+        for value in (1, "true", None):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                buildConfig({"physics": {"relaxation": value}})
+
+    def testNonFiniteRelaxationTimesRejected(self) -> None:
+        """Reject infinite or NaN saved T1/T2 values in config files."""
+        for key in ("t1", "t2"):
+            for value in (float("inf"), float("-inf"), float("nan")):
+                with self.subTest(key=key, value=value), self.assertRaises(ConfigError):
+                    buildConfig({"physics": {key: value}})
+
     def testMalformedValuesRaise(self) -> None:
         """Reject wrong types and non-finite numbers."""
         malformed = (

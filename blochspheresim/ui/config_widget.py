@@ -42,6 +42,7 @@ class ConfigWidget:
         self.value_column_width = 0
         self.column_gap = 0
         self.disabled = False
+        self.visible = True
         if spec.widget == "RangeSlider":
             self.lower_limit = spec.valid_values[0]
             self.upper_limit = spec.valid_values[-1]
@@ -128,7 +129,6 @@ class ConfigWidget:
 
     def setDisabled(self, disabled: bool) -> None:
         """Toggle the disabled appearance, input lock, and clickbox on demand."""
-        disabled = bool(disabled)
         if self.disabled == disabled:
             return
         self.disabled = disabled
@@ -137,21 +137,34 @@ class ConfigWidget:
         if render is not None:
             render()
 
+    def setVisible(self, visible: bool) -> None:
+        """Show or hide the widget in the menu layout."""
+        visible = bool(visible)
+        if self.visible == visible:
+            return
+        self.visible = visible
+        if visible:
+            self.widget.show()
+        else:
+            self.widget.hide()
+
     def contains(self, position: tuple[int, int]) -> bool:
-        """Return whether a point lies on the enabled widget."""
-        if self.disabled:
+        """Return whether a point lies on the visible, enabled widget."""
+        if self.disabled or not self.visible:
             return False
         return self.getRect().collidepoint(position)
 
     def containsValue(self, position: tuple[int, int]) -> bool:
-        """Return whether a point lies on the enabled numeric value label."""
-        if self.disabled:
+        """Return whether a point lies on the visible, enabled numeric value label."""
+        if self.disabled or not self.visible:
             return False
         value_rect = self.valueRect()
         return bool(value_rect and value_rect.collidepoint(position))
 
     def syncFromStore(self, store: ConfigStore) -> None:
-        """Push the current config value into the pygame-menu widget."""
+        """Push the current config value into the visible pygame-menu widget."""
+        if not self.visible:
+            return
         value = store.get(self.spec.config_id)
         if self.spec.widget == "ToggleSwitch":
             self.widget.set_value(1 if bool(value) else 0)

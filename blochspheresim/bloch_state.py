@@ -68,7 +68,7 @@ class BlochState:
         if not math.isfinite(dt) or dt <= 0.0:
             return
 
-        self.advanceT1T2(dt / 2)
+        self.advanceT1T2(dt / 2.0)
 
         if self.b_z == 0.0:
             self._advanceStaticField(dt)
@@ -77,10 +77,13 @@ class BlochState:
         else:
             self._advanceFullAndRwa(dt)
 
-        self.advanceT1T2(dt / 2)
+        self.advanceT1T2(dt / 2.0)
 
     def advanceT1T2(self, dt: float) -> None:
         """Apply T1 and T2 relaxation to the state over `dt` simulated seconds."""
+        if self.t1 == self.t2 == float("inf"):
+            return
+
         sine = math.sin(self.theta)
         cosine = math.cos(self.theta)
         e1 = math.exp(-dt / self.t1)
@@ -141,7 +144,7 @@ class BlochState:
 
     def reset(self) -> None:
         """Return both trajectories to the |0> state with the field settings untouched."""
-        self.r = 0.0
+        self.r = 1.0
         self.theta = 0.0
         self.phi = 0.0
         self.lab_time = 0.0

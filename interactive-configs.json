@@ -1,4 +1,12 @@
 [
+    {
+    "menu": "physics",
+    "value-name": "ref_frame",
+    "widget": "ToggleSwitch",
+    "display-name": "Reference Frame",
+    "state-texts": ["Lab", "Rotating"],
+    "description": "Swap between frames of reference."
+  },
   {
     "menu": "physics",
     "value-name": "gamma",
@@ -50,6 +58,14 @@
   },
   {
     "menu": "physics",
+    "value-name": "relaxation",
+    "widget": "ToggleSwitch",
+    "display-name": "Relaxation",
+    "state-texts": ["DISABLED", "ENABLED"],
+    "description": "Enable longitudinal and transverse relaxation using T1 and T2."
+  },
+  {
+    "menu": "physics",
     "value-name": "t1",
     "widget": "RangeSlider",
     "valid-values": [1.0, 1000.0],
@@ -72,14 +88,6 @@
     "dtype": "float",
     "display": "standard",
     "upper-bound": "physics.t1 * 2"
-  },
-  {
-    "menu": "physics",
-    "value-name": "ref_frame",
-    "widget": "ToggleSwitch",
-    "display-name": "Reference Frame",
-    "state-texts": ["Lab", "Rotating"],
-    "description": "Swap between frames of reference."
   },
   {
     "menu": "engine",

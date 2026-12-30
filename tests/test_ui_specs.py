@@ -372,6 +372,15 @@ class UpperBoundSpecTest(unittest.TestCase):
         self.assertEqual(specs["physics.b_1"].upper_bound.expression, "physics.b_z / 10")
         self.assertEqual(specs["physics.t2"].upper_bound.expression, "physics.t1 * 2")
 
+    def testRepositoryConfigPlacesRelaxationBeforeT1(self) -> None:
+        """Ship Relaxation directly above T1 with DISABLED/ENABLED states."""
+        widget_specs = loadInteractiveConfigs(self.store, Path("interactive-configs.json"))
+        ids = [spec.config_id for spec in widget_specs]
+        self.assertEqual(ids.index("physics.relaxation") + 1, ids.index("physics.t1"))
+        relaxation = widget_specs[ids.index("physics.relaxation")]
+        self.assertEqual(relaxation.widget, "ToggleSwitch")
+        self.assertEqual(relaxation.state_texts, ("DISABLED", "ENABLED"))
+
 
 class TutorialSpecTest(unittest.TestCase):
     """Tutorial JSON is loaded and keyed by display name."""

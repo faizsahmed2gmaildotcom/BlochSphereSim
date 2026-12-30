@@ -12,6 +12,7 @@ import pygame_menu
 from pygame_menu.locals import ALIGN_LEFT, ORIENTATION_VERTICAL
 
 from ..config import ConfigError
+from .animation import animationStep, easeSigmoid
 from .config_store import ConfigStore
 from .config_widget import ConfigWidget, InlineEditor
 from .draw import drawArrow
@@ -23,7 +24,6 @@ from .theme import (
     UI_ACCENT,
     UI_BACKGROUND,
     UI_BORDER,
-    UI_COLLAPSE_TICKS,
     UI_COLUMN_GAP,
     UI_FONT_SIZE,
     UI_HEADER_BACKGROUND,
@@ -71,10 +71,16 @@ class UIMenu:
         self.collapsed = True
         self.progress = 0.0
         self.target = 0.0
+        self._open_from = 0.0
+        self._open_anim = 1.0
         self.ui_tools: dict[str, ConfigWidget] = {}
         self.header_rect = pygame.Rect(0, 0, 0, 0)
         self.body_rect = pygame.Rect(0, 0, 0, 0)
         self.body_full_height = UI_HEADER_HEIGHT
+        self._displayed_full_height = float(UI_HEADER_HEIGHT)
+        self._height_from = float(UI_HEADER_HEIGHT)
+        self._height_to = float(UI_HEADER_HEIGHT)
+        self._height_anim = 1.0
         self._dragging = False
         self._grab_offset = 0
         self._window_size = (1, 1)
@@ -89,21 +95,58 @@ class UIMenu:
         self.menu = self._buildMenu(store, widget_specs, tutorials or [])
 
     def toggle(self) -> None:
-        """Toggle the collapsed state and animate it."""
+        """Toggle the collapsed state and animate it from the current height."""
         self.target = 0.0 if self.target > 0.5 else 1.0
         self.collapsed = self.target <= 0.0
+        self._open_from = self.progress
+        self._open_anim = 0.0
         if self.collapsed:
             scrollarea = self.menu.get_scrollarea()
             scrollarea.scroll_to(ORIENTATION_VERTICAL, 0.0)
 
-    def updateTick(self) -> None:
-        """Advance the collapse animation by one UI tick."""
-        step = 1.0 / UI_COLLAPSE_TICKS
-        if self.progress < self.target:
-            self.progress = min(self.target, self.progress + step)
-        elif self.progress > self.target:
-            self.progress = max(self.target, self.progress - step)
+    def updateTick(self, step: float) -> None:
+        """Advance the open and content-height sigmoid animations by one UI tick."""
+        self._open_anim = min(1.0, self._open_anim + step)
+        if self._open_anim >= 1.0:
+            self.progress = self.target
+        else:
+            self.progress = self._open_from + (self.target - self._open_from) * easeSigmoid(self._open_anim)
+
+        self._height_anim = min(1.0, self._height_anim + step)
+        if self._height_anim >= 1.0:
+            self._displayed_full_height = self._height_to
+        else:
+            self._displayed_full_height = (
+                self._height_from
+                + (self._height_to - self._height_from) * easeSigmoid(self._height_anim)
+            )
         self.collapsed = self.target <= 0.0
+
+    def refreshContentHeight(self, animate: bool = True) -> None:
+        """Resize the menu to its visible content and retarget its clipped body height."""
+        self.menu.force_surface_update()
+        content_height = self.menu.get_height(widget=True) + 2 * UI_PADDING
+        target = float(max(UI_HEADER_HEIGHT, min(self.spec.max_height, content_height)))
+        scrollarea = self.menu.get_scrollarea()
+        percent = scrollarea.get_scroll_value_percentage(ORIENTATION_VERTICAL)
+        if scrollarea.get_hidden_height() <= 0 or percent < 0.0:
+            percent = 0.0
+        self.body_full_height = int(round(target))
+        self.menu.resize(self.width, self.body_full_height)
+        if animate and self._displayed_full_height != target:
+            self._height_from = self._displayed_full_height
+            self._height_to = target
+            self._height_anim = 0.0
+        else:
+            self._displayed_full_height = target
+            self._height_from = target
+            self._height_to = target
+            self._height_anim = 1.0
+        scrollarea = self.menu.get_scrollarea()
+        if scrollarea.get_hidden_height() > 0:
+            scrollarea.scroll_to(ORIENTATION_VERTICAL, max(0.0, min(1.0, percent)))
+        else:
+            scrollarea.scroll_to(ORIENTATION_VERTICAL, 0.0)
 
     def applyToMenu(self, store: ConfigStore) -> None:
         """Sync every bound widget from the config store."""
@@ -118,7 +161,7 @@ class UIMenu:
         if "right" in self.spec.anchor:
             left = window_size[0] - UI_MARGIN - width
 
-        body_height = int(round(self.body_full_height * self.progress))
+        body_height = int(round(self._displayed_full_height * self.progress))
         if self.spec.anchor.startswith("top"):
             header = pygame.Rect(left, UI_MARGIN, width, UI_HEADER_HEIGHT)
             self.body_rect = pygame.Rect(left, header.bottom, width, body_height)
@@ -153,7 +196,7 @@ class UIMenu:
             pygame.draw.rect(surface, UI_BACKGROUND, self.body_rect)
             self.menu.draw(surface)
             for tool in self.ui_tools.values():
-                if not tool.disabled:
+                if not tool.disabled or not tool.visible:
                     continue
                 rect = tool.getRect().clip(self.body_rect)
                 if rect.width <= 0 or rect.height <= 0:
@@ -308,6 +351,10 @@ class UIMenu:
 
         content_height = menu.get_height(widget=True) + 2 * UI_PADDING
         self.body_full_height = max(UI_HEADER_HEIGHT, min(self.spec.max_height, content_height))
+        self._displayed_full_height = float(self.body_full_height)
+        self._height_from = float(self.body_full_height)
+        self._height_to = float(self.body_full_height)
+        self._height_anim = 1.0
         menu.resize(self.width, self.body_full_height)
         return menu
 
@@ -429,6 +476,7 @@ class UIManager:
             source: partial(self._refreshUpperBounds, source)
             for source in self._bound_rules_by_source
         }
+        callbacks["physics.relaxation"] = self._onRelaxationChange
         widget_specs = [
             replace(spec, on_change=callbacks.get(spec.config_id))
             if spec.config_id in callbacks
@@ -453,10 +501,76 @@ class UIManager:
             self.menus[menu_spec.name] = menu
         self.field_arrow_bounds = self._readFieldArrowBounds()
         _cacheTooltipSurfaces(spec.description for spec in widget_specs)
+        self._saved_t1 = 1.0
+        self._saved_t2 = 1.0
+        self._initializeRelaxation()
         self._refreshUpperBounds()
 
         self._layout()
         self._updateTick()
+
+    def _relaxationTools(self) -> tuple[ConfigWidget, ConfigWidget] | None:
+        """Return the T1 and T2 tools when relaxation controls are present."""
+        menu = self.menus.get("physics")
+        if menu is None:
+            return None
+        t1 = menu.ui_tools.get("physics.t1")
+        t2 = menu.ui_tools.get("physics.t2")
+        if t1 is None or t2 is None:
+            return None
+        return t1, t2
+
+    def _initializeRelaxation(self) -> None:
+        """Seed saved T1/T2 values and apply the initial relaxation state without animation."""
+        tools = self._relaxationTools()
+        if tools is None:
+            return
+        self._saved_t1 = float(self.store.get("physics.t1"))
+        self._saved_t2 = float(self.store.get("physics.t2"))
+        if bool(self.store.get("physics.relaxation")):
+            return
+        t1_tool, t2_tool = tools
+        self.store.set("physics.t1", math.inf)
+        self.store.set("physics.t2", math.inf)
+        t1_tool.setVisible(False)
+        t2_tool.setVisible(False)
+        self.menus["physics"].refreshContentHeight(animate=False)
+
+    def _onRelaxationChange(self) -> None:
+        """Show or hide T1/T2 and switch the runtime times when Relaxation toggles."""
+        tools = self._relaxationTools()
+        if tools is None:
+            return
+        t1_tool, t2_tool = tools
+        enabled = bool(self.store.get("physics.relaxation"))
+        if not enabled:
+            t1_value = float(self.store.get("physics.t1"))
+            t2_value = float(self.store.get("physics.t2"))
+            if math.isfinite(t1_value):
+                self._saved_t1 = t1_value
+            if math.isfinite(t2_value):
+                self._saved_t2 = t2_value
+            self.store.set("physics.t1", math.inf)
+            self.store.set("physics.t2", math.inf)
+            if (
+                    self.editor.active
+                    and self.editor.widget in (t1_tool, t2_tool)
+            ):
+                self.editor.close()
+            t1_tool.setVisible(False)
+            t2_tool.setVisible(False)
+            self.menus["physics"].refreshContentHeight(animate=True)
+            self._refreshUpperBounds()
+        else:
+            self.store.set("physics.t1", self._saved_t1)
+            self.store.set("physics.t2", self._saved_t2)
+            t1_tool.setVisible(True)
+            t2_tool.setVisible(True)
+            self.menus["physics"].refreshContentHeight(animate=True)
+            t1_tool.syncFromStore(self.store)
+            t2_tool.syncFromStore(self.store)
+            self._refreshUpperBounds()
+        self._dirty = True
 
     def _readFieldArrowBounds(self) -> tuple[float, float]:
         """Return the static upper `b_z` and `b_1` bounds from the widget specs."""
@@ -492,7 +606,7 @@ class UIManager:
                 editor is not None
                 and editor.active
                 and editor.widget is not None
-                and editor.widget.disabled
+                and (editor.widget.disabled or not editor.widget.visible)
         ):
             editor.close()
             self._dirty = True
@@ -505,7 +619,7 @@ class UIManager:
                 for dependency in rule.dependencies
             }
             upper = float(rule.compute(values))
-            if not math.isfinite(upper):
+            if math.isnan(upper) or upper == -math.inf:
                 raise ConfigError(f"non-finite value {upper!r}")
             return upper
         except (ArithmeticError, ValueError, ConfigError) as error:
@@ -539,7 +653,8 @@ class UIManager:
             raise ConfigError(f"unknown continuous slider config '{config_id}'")
         upper = min(float(tool.spec.valid_values[-1]), float(upper))
         tool.setUpperLimit(upper)
-        if float(self.store.get(config_id)) > tool.upper_limit:
+        current = float(self.store.get(config_id))
+        if math.isfinite(current) and current > tool.upper_limit:
             self.store.set(config_id, tool.upper_limit)
         tool.syncFromStore(self.store)
         self._dirty = True
@@ -671,7 +786,7 @@ class UIManager:
         if self._accumulator < interval:
             return
         self._accumulator %= interval
-        self._updateTick()
+        self._updateTick(animationStep(max(1, fps // 2)))
 
     def drawTooltip(self, surface: pygame.Surface) -> None:
         """Draw the tooltip above every other UI layer."""
@@ -683,18 +798,18 @@ class UIManager:
         y = min(max(0, self._pointer[1] + UI_TOOLTIP_OFFSET), max(0, height - panel.get_height()))
         surface.blit(panel, (x, y))
 
-    def _updateTick(self) -> None:
+    def _updateTick(self, step: float = 0.0) -> None:
         """Flush buffered events, animate, rebuild hit regions, and redraw."""
         events = self._pending_events
         self._pending_events = []
 
         for menu in self.menus.values():
-            menu.updateTick()
+            menu.updateTick(step)
             if menu.progress > 0.0:
                 menu.menu.update(events)
 
         for tutorial in self.tutorials:
-            tutorial.updateTick()
+            tutorial.updateTick(step)
 
         for tutorial in self.tutorials:
             tutorial.layout(self.window_size, self.store.config.tutorials)
@@ -732,7 +847,11 @@ class UIManager:
                 continue
             self.hit_map.add(menu.body_rect, 0, "menu-body", menu)
             for tool in menu.ui_tools.values():
+                if not tool.visible:
+                    continue
                 rect = tool.getRect().clip(menu.body_rect)
+                if rect.width <= 0 or rect.height <= 0:
+                    continue
                 self.hit_map.add(rect, 0, "widget", tool)
             if menu.hasScrollbar():
                 self.hit_map.add(menu.scrollTrack(), 0, "menu-scrollbar", menu)

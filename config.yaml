@@ -31,8 +31,9 @@ physics:
   b_z: 3.0                  # static field along z
   b_1: 0.3                  # RF field amplitude; RWA component is b_1/2
   rf_phase: 0.0             # RF phase in radians; pi/2 drives about the -y' axis
-  t1: 100.0                 # longitudinal relaxation time T1 in seconds (1..1000)
-  t2: 100.0                 # transverse relaxation time T2 in seconds (1..1000)
+  relaxation: false         # master relaxation toggle; T1/T2 below are used when enabled
+  t1: 500.0                 # longitudinal relaxation time T1 in seconds (1..1000)
+  t2: 500.0                 # transverse relaxation time T2 in seconds (1..1000)
   integration_steps_per_period: 512   # full model only; at least 16
   ref_frame: false
 

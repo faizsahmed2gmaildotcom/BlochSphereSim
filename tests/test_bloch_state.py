@@ -102,6 +102,20 @@ class RwaTest(unittest.TestCase):
         self.assertEqual(state.lab_time, 0.0)
 
 
+class RelaxationOffTest(unittest.TestCase):
+    """Infinite relaxation times leave the state unchanged."""
+
+    def testInfiniteTimesSkipRelaxation(self) -> None:
+        """Preserve vector, radius, and phases when both times are infinite."""
+        state = BlochState(t1=float("inf"), t2=float("inf"))
+        state.r = 0.5
+        state.theta = 1.2
+        state.phi = 0.4
+        before = (state.r, state.theta, state.phi)
+        state.advanceT1T2(3.0)
+        self.assertEqual((state.r, state.theta, state.phi), before)
+
+
 class FullModelTest(unittest.TestCase):
     """Full-model integration matches the exact model in its limits."""
 

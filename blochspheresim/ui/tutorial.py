@@ -5,6 +5,7 @@ from __future__ import annotations
 import pygame
 
 from ..config import Tutorials
+from .animation import easeSigmoid
 from .draw import drawArrow
 from .hit import scrollPercentFromThumb, scrollbarThumb
 from .specs import TutorialSpec
@@ -12,7 +13,6 @@ from .text import renderBlock, uiFont
 from .theme import (
     UI_BACKGROUND,
     UI_BORDER,
-    UI_COLLAPSE_TICKS,
     UI_HEADER_BACKGROUND,
     UI_HEADER_FONT_SIZE,
     UI_HEADER_HEIGHT,
@@ -37,6 +37,8 @@ class Tutorial:
         self.active = False
         self.target = 0.0
         self.progress = 0.0
+        self._from = 0.0
+        self._anim = 1.0
         self.scroll = 0.0
         self._body_surface: pygame.Surface | None = None
         self._body_key: tuple[int, int] | None = None
@@ -45,30 +47,36 @@ class Tutorial:
         self._grab_offset = 0
 
     def open(self) -> None:
-        """Show the tutorial and expand it."""
+        """Show the tutorial and expand it from the current progress."""
         self.active = True
-        self.target = 1.0
+        self._startAnimation(1.0)
 
     def close(self) -> None:
-        """Begin collapsing the tutorial."""
+        """Begin collapsing the tutorial from the current progress."""
         if self.active:
-            self.target = 0.0
+            self._startAnimation(0.0)
 
     def toggle(self) -> None:
         """Tutorials must be re-opened from the menu once toggled closed."""
         self.close()
 
-    def updateTick(self) -> None:
-        """Advance the collapse animation by one UI tick."""
-        step = 1.0 / UI_COLLAPSE_TICKS
-        if self.progress < self.target:
-            self.progress = min(self.target, self.progress + step)
-        elif self.progress > self.target:
-            self.progress = max(self.target, self.progress - step)
+    def updateTick(self, step: float) -> None:
+        """Advance the collapse sigmoid animation by one UI tick."""
+        self._anim = min(1.0, self._anim + step)
+        if self._anim >= 1.0:
+            self.progress = self.target
+        else:
+            self.progress = self._from + (self.target - self._from) * easeSigmoid(self._anim)
 
         if self.progress <= 0.0 and self.target <= 0.0:
             self.active = False
             self.scroll = 0.0
+
+    def _startAnimation(self, target: float) -> None:
+        """Retarget the open/close animation from the current progress."""
+        self._from = self.progress
+        self.target = target
+        self._anim = 0.0
 
     def layout(self, window_size: tuple[int, int], settings: Tutorials) -> None:
         """Compute and cache the panel geometry for the window and settings."""

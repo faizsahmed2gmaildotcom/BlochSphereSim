@@ -164,6 +164,44 @@ class ConfigWidgetMappingTest(unittest.TestCase):
         self.assertEqual(tool.upper_limit, 0.5)
         self.assertEqual(tool.widget._range_values, (0.0, 0.5))
 
+    def testHiddenWidgetRejectsInputAndSkipsSync(self) -> None:
+        """Hide a widget from hit tests and leave its displayed value untouched."""
+        calls: list[str] = []
+
+        class _VisibleStub(_LayoutStub):
+            """Stub recording visibility calls."""
+
+            def hide(self) -> None:
+                """Record a hide call."""
+                calls.append("hide")
+
+            def show(self) -> None:
+                """Record a show call."""
+                calls.append("show")
+
+        store = ConfigStore(buildConfig({}))
+        tool = ConfigWidget(
+            _spec((0.0, 1000.0), config_id="physics.t1", dtype="float"),
+            _VisibleStub(),
+        )
+        tool.configureLayout(91, 97, 12)
+        tool.syncFromStore(store)
+        tool.value_label = "100.0"
+
+        tool.setVisible(False)
+        store.set("physics.t1", float("inf"))
+
+        self.assertEqual(calls, ["hide"])
+        self.assertFalse(tool.visible)
+        self.assertFalse(tool.contains((20, 30)))
+        self.assertFalse(tool.containsValue((120, 30)))
+        self.assertEqual(tool.value_label, "100.0")
+        self.assertNotEqual(tool.widget.value, float("inf"))
+
+        tool.setVisible(True)
+        self.assertEqual(calls, ["hide", "show"])
+        self.assertTrue(tool.visible)
+
     def testLogEqualLimitRestoresOriginalLogRange(self) -> None:
         """Restore the original log-domain range when a logarithmic cap collapses."""
         tool = ConfigWidget(
