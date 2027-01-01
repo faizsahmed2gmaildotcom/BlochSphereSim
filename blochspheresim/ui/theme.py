@@ -43,4 +43,5 @@ UI_MENU_MAX_HEIGHTS = {
     "engine": 360,
     "controls": 360,
     "tutorials": 560,
+    "state": 200,
 }

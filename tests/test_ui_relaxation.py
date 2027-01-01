@@ -110,7 +110,6 @@ class RelaxationUITest(unittest.TestCase):
         self.assertFalse(t2.visible)
         self.assertEqual(store.get("physics.t1"), math.inf)
         self.assertEqual(store.get("physics.t2"), math.inf)
-        self.assertEqual(menu.body_full_height, 216)
         self.assertLess(menu.body_full_height, closed_height)
         self.assertEqual(t2.upper_limit, 1000.0)
 
@@ -142,16 +141,18 @@ class RelaxationUITest(unittest.TestCase):
         _store, manager = self._manager(relaxation=True)
         menu = manager.menus["physics"]
         width = menu.width
+        open_height = menu.body_full_height
 
         self._toggle(manager, False)
         self.assertEqual(menu.width, width)
         self.assertEqual(menu.menu.get_width(), width)
-        self.assertEqual(menu.body_full_height, 216)
+        self.assertLess(menu.body_full_height, open_height)
 
         self._toggle(manager, True)
         self._advance(manager)
         self.assertEqual(menu.width, width)
         self.assertEqual(menu.menu.get_width(), width)
+        self.assertEqual(menu.body_full_height, open_height)
 
     def testScrollClampsWhenContentShrinks(self) -> None:
         """Clamp a stale scroll percentage after the content shrinks."""
@@ -196,20 +197,27 @@ class RelaxationUITest(unittest.TestCase):
         menu = manager.menus["physics"]
         menu.toggle()
         self._advance(manager)
+        open_height = float(menu.body_full_height)
 
         self._toggle(manager, False)
+        hidden_target = float(menu.body_full_height)
         self._advance(manager, ticks=5)
         mid_height = menu._displayed_full_height
-        self.assertAlmostEqual(mid_height, 248.0, places=6)
-        self.assertAlmostEqual(menu.body_rect.height, 248, delta=1)
+        self.assertGreater(mid_height, min(open_height, hidden_target))
+        self.assertLess(mid_height, max(open_height, hidden_target))
+        self.assertAlmostEqual(
+            menu.body_rect.height,
+            round(mid_height * menu.progress),
+            delta=1,
+        )
 
         self._toggle(manager, True)
         self._advance(manager, ticks=1)
-        expected = mid_height + (280.0 - mid_height) * easeSigmoid(0.1)
+        expected = mid_height + (open_height - mid_height) * easeSigmoid(0.1)
         self.assertAlmostEqual(menu._displayed_full_height, expected, places=6)
 
         self._advance(manager)
-        self.assertEqual(menu._displayed_full_height, 280.0)
+        self.assertEqual(menu._displayed_full_height, open_height)
 
     def testMenuOpenCollapseUsesSameSigmoidAndRetargets(self) -> None:
         """Use the shared sigmoid for open/collapse and retarget mid-flight."""

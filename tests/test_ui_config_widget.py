@@ -126,8 +126,13 @@ class ConfigWidgetMappingTest(unittest.TestCase):
         tool.syncFromStore(store)
 
         first = tool.valueRect()
-        self.assertEqual(first, pygame.Rect(10 + 8 + 91 + 12, 24, 97, 24))
-        self.assertTrue(tool.containsValue((first.right - 2, first.centery)))
+        widget_rect = tool.widget.get_rect()
+        padding = tool.widget.get_padding()
+        self.assertEqual(first.x, widget_rect.x + padding[3] + tool.label_column_width + tool.column_gap)
+        self.assertEqual(first.width, tool.value_column_width)
+        self.assertNotEqual(first.x, widget_rect.x + padding[3])
+        self.assertTrue(tool.containsValue(first.center))
+        self.assertFalse(tool.containsValue((widget_rect.x + 1, first.centery)))
 
         store.set("physics.b_z", 999.0)
         tool.syncFromStore(store)

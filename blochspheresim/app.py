@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import moderngl
@@ -23,7 +24,9 @@ from .labels import LabelSet
 from .renderer import Renderer
 from .trail import TrailRecorder
 from .ui.config_store import ConfigStore
+from .ui.config_widget import Variable
 from .ui.menu import UIManager
+from .ui.text import formatDec
 
 WINDOW_SIZE = (1280, 800)
 WINDOW_CAPTION = "Bloch Sphere Simulator"
@@ -48,15 +51,15 @@ class App:
 
         self._renderer = Renderer(self._context, self._config.bloch_visuals, WINDOW_SIZE)
         self._camera = Camera(self._config.controls)
-        self._ui = UIManager(self._store, WINDOW_SIZE)
         self._state = self._createState(self._store.config)
+        self._rotating = bool(self._config.physics.ref_frame)
+        self._ui = UIManager(self._store, WINDOW_SIZE, self._createVariables())
         self._trails = TrailRecorder(self._store.config.bloch_visuals)
         self._labels = LabelSet()
         self._field_arrows = FieldArrows(
             self._store.config.axis_arrow, *self._ui.field_arrow_bounds
         )
 
-        self._rotating = False
         self._middle_drag = False
         self._running = True
         self._label_rects: list[tuple[int, pygame.Rect]] = []
@@ -119,6 +122,22 @@ class App:
             t1=physics.t1,
             t2=physics.t2,
         )
+
+    def _displayAngles(self) -> tuple[float, float, float]:
+        """Return spherical coordinates of the vector shown in the active frame."""
+        return _sphericalCoordinates(self._state.getDisplayVector(self._rotating))
+
+    def _createVariables(self) -> list[Variable]:
+        """Build the live Bloch-coordinate widgets for the State menu."""
+        def formatValue(value: int | float) -> str:
+            """Format a displayed coordinate with fixed precision."""
+            return formatDec(float(value), 3)
+
+        return [
+            Variable("r", lambda: self._displayAngles()[0], formatValue, 1),
+            Variable("θ", lambda: self._displayAngles()[1], formatValue, math.pi),
+            Variable("φ", lambda: self._displayAngles()[2], formatValue, -math.pi),
+        ]
 
     def _handleEvents(self) -> None:
         """Dispatch one frame of pygame events, after the UI filters them."""
@@ -264,6 +283,17 @@ class App:
             if message not in self._printed_warnings:
                 print(f"warning: {message}")
                 self._printed_warnings.add(message)
+
+
+def _sphericalCoordinates(vector: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Convert a Bloch-space vector into radius, polar angle, and azimuth."""
+    x, y, z = vector
+    r = math.sqrt(x * x + y * y + z * z)
+    if r == 0.0:
+        return 0.0, 0.0, 0.0
+    theta = math.acos(max(-1.0, min(1.0, z / r)))
+    phi = math.atan2(y, x)
+    return r, theta, phi
 
 
 def _rectContains(rectangle: pygame.Rect, position: tuple[int, int]) -> bool:

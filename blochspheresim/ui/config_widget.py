@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Callable
 
 import pygame
 import pygame_menu
@@ -11,7 +11,7 @@ import pygame_menu
 from ..config import ConfigError
 from .config_store import ConfigStore
 from .specs import ConfigWidgetSpec
-from .text import formatDisplay, uiFont
+from .text import formatDisplay, plainWidth, uiFont
 from .theme import (
     UI_ACCENT,
     UI_EDITOR_BACKGROUND,
@@ -22,6 +22,25 @@ from .theme import (
     UI_MUTED_TEXT,
     UI_TEXT,
 )
+
+
+def _renderColumns(
+    name: str,
+    value: str,
+    color: Any,
+    label_width: int,
+    gap: int,
+    value_width: int,
+) -> pygame.Surface:
+    """Render a name and value in fixed, left-aligned columns."""
+    font = uiFont(UI_FONT_SIZE)
+    surface = pygame.Surface(
+        (max(1, label_width + gap + value_width), font.get_height()),
+        pygame.SRCALPHA,
+    )
+    surface.blit(font.render(name, True, color), (0, 0))
+    surface.blit(font.render(value, True, color), (label_width + gap, 0))
+    return surface
 
 
 class ConfigWidget:
@@ -76,15 +95,14 @@ class ConfigWidget:
         """Render the label and value in fixed, left-aligned columns."""
         if self.disabled:
             color = UI_MUTED_TEXT
-        font = uiFont(UI_FONT_SIZE)
-        width = self.label_column_width + self.column_gap + self.value_column_width
-        surface = pygame.Surface((max(1, width), font.get_height()), pygame.SRCALPHA)
-        surface.blit(font.render(self.spec.display_name, True, color), (0, 0))
-        surface.blit(
-            font.render(self.value_label, True, color),
-            (self.label_column_width + self.column_gap, 0),
+        return _renderColumns(
+            self.spec.display_name,
+            self.value_label,
+            color,
+            self.label_column_width,
+            self.column_gap,
+            self.value_column_width,
         )
-        return surface
 
     def getRect(self) -> pygame.Rect:
         """Return the widget's current screen rectangle."""
@@ -256,6 +274,55 @@ class ConfigWidget:
             3,
         )
         self.widget.set_title(f"{self.spec.display_name}  {self.value_label}")
+
+
+class Variable(pygame_menu.widgets.Label):
+    """Read-only label showing a live formatted value beside its name."""
+
+    def __init__(
+        self,
+        name: str,
+        get_value: Callable[[], int | float],
+        format: Callable[[int | float], str],
+        max_value: int | float,
+    ) -> None:
+        """Store the getter and formatter and register the live value hook."""
+        super().__init__("")
+        self.is_selectable = False
+        self.name = name
+        self._get_value = get_value
+        self._format = format
+        self.label_width = plainWidth(name, UI_FONT_SIZE)
+        # max_value is the value whose formatted text is widest, not the largest magnitude.
+        self.value_width = plainWidth(format(max_value), UI_FONT_SIZE)
+        self.column_gap = 0
+        self.set_title_generator(self._generateTitle)
+
+    def _generateTitle(self) -> str:
+        """Return the latest formatted value from the getter."""
+        return self._format(self._get_value())
+
+    def _append_to_menu(self) -> None:
+        """Register the live value hook once the widget belongs to a menu."""
+        self.set_title_generator(self._generateTitle)
+
+    def configureLayout(self, label_width: int, value_width: int, gap: int) -> None:
+        """Set the shared name and value columns and force a redraw."""
+        self.label_width = label_width
+        self.value_width = value_width
+        self.column_gap = gap
+        self.render()
+
+    def _render_string(self, _string: str, color: Any) -> pygame.Surface:
+        """Render the stored name and current value in the shared columns."""
+        return _renderColumns(
+            self.name,
+            self._title,
+            color,
+            self.label_width,
+            self.column_gap,
+            self.value_width,
+        )
 
 
 class InlineEditor:

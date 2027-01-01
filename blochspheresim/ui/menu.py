@@ -14,7 +14,7 @@ from pygame_menu.locals import ALIGN_LEFT, ORIENTATION_VERTICAL
 from ..config import ConfigError
 from .animation import animationStep, easeSigmoid
 from .config_store import ConfigStore
-from .config_widget import ConfigWidget, InlineEditor
+from .config_widget import ConfigWidget, InlineEditor, Variable
 from .draw import drawArrow
 from .hit import HitMap, scrollPercentFromThumb, scrollbarThumb
 from .specs import ConfigWidgetSpec, TutorialSpec, UIMenuSpec
@@ -46,6 +46,7 @@ from .theme import (
 from .tutorial import Tutorial
 
 _SLIDER_RANGE_MARGIN = (10, 0)
+_HEADER_ARROW_SIZE = 6
 
 
 def _cacheTooltipSurfaces(texts):
@@ -55,22 +56,25 @@ def _cacheTooltipSurfaces(texts):
 
 
 class UIMenu:
-    """One collapsible corner menu with a custom header and scrollbar."""
+    """One collapsible anchored menu with a custom header and scrollbar."""
 
     def __init__(
             self,
             spec: UIMenuSpec,
             store: ConfigStore,
             widget_specs: list[ConfigWidgetSpec],
-            tutorials: list[tuple[TutorialSpec, Callable[[], None]]] | None = None
+            tutorials: list[tuple[TutorialSpec, Callable[[], None]]] | None = None,
+            variables: list[Variable] | None = None,
     ) -> None:
         """Build the pygame-menu body and bind its widgets."""
         self.spec = spec
         self.layer = 0
         self._store = store
-        self.collapsed = True
-        self.progress = 0.0
-        self.target = 0.0
+        self._is_dropdown = spec.layout == "dropdown"
+        self.variables = variables or []
+        self.collapsed = not spec.expanded
+        self.progress = 1.0 if spec.expanded else 0.0
+        self.target = 1.0 if spec.expanded else 0.0
         self._open_from = 0.0
         self._open_anim = 1.0
         self.ui_tools: dict[str, ConfigWidget] = {}
@@ -91,8 +95,8 @@ class UIMenu:
             self._value_width,
             self._bar_width,
             self._row_width,
-        ) = self._computeLayout(widget_specs, tutorials)
-        self.menu = self._buildMenu(store, widget_specs, tutorials or [])
+        ) = self._computeLayout(widget_specs, tutorials, self.variables)
+        self.menu = self._buildMenu(store, widget_specs, tutorials or [], self.variables)
 
     def toggle(self) -> None:
         """Toggle the collapsed state and animate it from the current height."""
@@ -156,10 +160,16 @@ class UIMenu:
     def layout(self, window_size: tuple[int, int]) -> None:
         """Position the header, animated body, and pygame-menu surface."""
         self._window_size = window_size
+        if self._is_dropdown:
+            self._layoutDropdown(window_size)
+            return
+
         width = self.width
         left = UI_MARGIN
         if "right" in self.spec.anchor:
             left = window_size[0] - UI_MARGIN - width
+        elif "middle" in self.spec.anchor:
+            left = (window_size[0] - width) // 2
 
         body_height = int(round(self._displayed_full_height * self.progress))
         if self.spec.anchor.startswith("top"):
@@ -174,23 +184,52 @@ class UIMenu:
         self.header_rect = header
         self.menu.set_absolute_position(left, menu_top)
 
+    def _layoutDropdown(self, window_size: tuple[int, int]) -> None:
+        """Place a right-middle tab and grow its body leftward."""
+        title_width = plainWidth(self.spec.display_name, UI_HEADER_FONT_SIZE)
+        header_width = UI_HEADER_HEIGHT
+        header_height = title_width + 3 * UI_PADDING + 2 * _HEADER_ARROW_SIZE
+        header_left = window_size[0] - UI_MARGIN - header_width
+        header_top = (window_size[1] - header_height) // 2
+        header = pygame.Rect(header_left, header_top, header_width, header_height)
+
+        body_width = int(round(self.width * self.progress))
+        body_height = self.body_full_height
+        body_top = header.centery - body_height // 2
+        min_top = UI_MARGIN
+        max_top = window_size[1] - UI_MARGIN - body_height
+        if max_top >= min_top:
+            body_top = max(min_top, min(max_top, body_top))
+
+        self.header_rect = header
+        self.body_rect = pygame.Rect(
+            header.left - body_width,
+            body_top,
+            body_width,
+            body_height,
+        )
+        self.menu.set_absolute_position(header.left - self.width, body_top)
+
     def draw(self, surface: pygame.Surface) -> None:
         """Draw the custom header, clipped menu body, and scrollbar."""
         pygame.draw.rect(surface, UI_HEADER_BACKGROUND, self.header_rect, border_radius=6)
         pygame.draw.rect(surface, UI_BORDER, self.header_rect, width=1, border_radius=6)
 
-        title = uiFont(UI_HEADER_FONT_SIZE).render(self.spec.display_name, True, UI_TEXT)
-        surface.blit(
-            title,
-            (
-                self.header_rect.x + UI_PADDING,
-                self.header_rect.centery - title.get_height() // 2,
-            ),
-        )
-        arrow_center = (self.header_rect.right - UI_PADDING - 6, self.header_rect.centery)
-        drawArrow(surface, arrow_center, 90.0 * self.progress, UI_MUTED_TEXT)
+        if self._is_dropdown:
+            self._drawDropdownHeader(surface)
+        else:
+            title = uiFont(UI_HEADER_FONT_SIZE).render(self.spec.display_name, True, UI_TEXT)
+            surface.blit(
+                title,
+                (
+                    self.header_rect.x + UI_PADDING,
+                    self.header_rect.centery - title.get_height() // 2,
+                ),
+            )
+            arrow_center = (self.header_rect.right - UI_PADDING - _HEADER_ARROW_SIZE, self.header_rect.centery)
+            drawArrow(surface, arrow_center, 90.0 * self.progress, UI_MUTED_TEXT)
 
-        if self.body_rect.height > 0:
+        if self.body_rect.width > 0 and self.body_rect.height > 0:
             previous_clip = surface.get_clip()
             surface.set_clip(self.body_rect)
             pygame.draw.rect(surface, UI_BACKGROUND, self.body_rect)
@@ -212,6 +251,29 @@ class UIMenu:
                 pygame.draw.rect(surface, UI_SCROLLBAR_THUMB, self.scrollThumb(), border_radius=4)
 
             pygame.draw.rect(surface, UI_BORDER, self.body_rect, width=1, border_radius=6)
+
+    def _drawDropdownHeader(self, surface: pygame.Surface) -> None:
+        """Draw the vertical tab with a clockwise-rotated title and arrow."""
+        title = uiFont(UI_HEADER_FONT_SIZE).render(self.spec.display_name, True, UI_TEXT)
+        rotated = pygame.transform.rotate(title, -90)
+        surface.blit(
+            rotated,
+            (
+                self.header_rect.centerx - rotated.get_width() // 2,
+                self.header_rect.top + UI_PADDING,
+            ),
+        )
+        arrow_center = (
+            self.header_rect.centerx,
+            self.header_rect.bottom - UI_PADDING - _HEADER_ARROW_SIZE,
+        )
+        drawArrow(
+            surface,
+            arrow_center,
+            90.0 + 90.0 * self.progress,
+            UI_MUTED_TEXT,
+            size=_HEADER_ARROW_SIZE,
+        )
 
     def hasScrollbar(self) -> bool:
         """Return whether the menu content overflows the visible body."""
@@ -271,6 +333,7 @@ class UIMenu:
             self,
             widget_specs: list[ConfigWidgetSpec],
             tutorials: list[tuple[TutorialSpec, Callable[[], None]]] | None,
+            variables: list[Variable],
     ) -> tuple[int, int, int, int, int]:
         """Return menu width plus shared label, value, bar, and row widths."""
         widths = [plainWidth(self.spec.display_name, UI_HEADER_FONT_SIZE) + 60]
@@ -281,17 +344,31 @@ class UIMenu:
         old_width = max(UI_MIN_WIDTH, max(widths))
 
         sliders = [spec for spec in widget_specs if spec.widget == "RangeSlider"]
+        variable_label_width = max((var.label_width for var in variables), default=0)
+        variable_value_width = max((var.value_width for var in variables), default=0)
         if not sliders:
-            return old_width, 0, 0, 0, 0
+            if not variables:
+                return old_width, 0, 0, 0, 0
+            row_width = variable_label_width + UI_COLUMN_GAP + variable_value_width
+            compact_width = row_width + 2 * UI_PADDING
+            width = compact_width if self._is_dropdown else max(old_width, compact_width)
+            return width, variable_label_width, variable_value_width, 0, row_width
 
-        label_width = max(plainWidth(spec.display_name, UI_FONT_SIZE) for spec in sliders)
-        value_width = max(self._maxValueWidth(spec) for spec in sliders)
+        label_width = max(
+            max(plainWidth(spec.display_name, UI_FONT_SIZE) for spec in sliders),
+            variable_label_width,
+        )
+        value_width = max(
+            max(self._maxValueWidth(spec) for spec in sliders),
+            variable_value_width,
+        )
         bar_width = max(
             max(100, old_width - 2 * UI_PADDING - plainWidth(spec.display_name, UI_FONT_SIZE) - 90)
             for spec in sliders
         )
         row_width = label_width + UI_COLUMN_GAP + value_width + _SLIDER_RANGE_MARGIN[0] + bar_width
-        width = max(old_width, row_width + 2 * UI_PADDING)
+        compact_width = row_width + 2 * UI_PADDING
+        width = compact_width if self._is_dropdown else max(old_width, compact_width)
         return width, label_width, value_width, bar_width, row_width
 
     def _maxValueWidth(self, spec: ConfigWidgetSpec) -> int:
@@ -310,6 +387,7 @@ class UIMenu:
             store: ConfigStore,
             widget_specs: list[ConfigWidgetSpec],
             tutorials: list[tuple[TutorialSpec, Callable[[], None]]],
+            variables: list[Variable],
     ) -> pygame_menu.Menu:
         """Create and populate the pygame-menu body."""
         theme = pygame_menu.themes.THEME_DARK.copy()
@@ -348,6 +426,10 @@ class UIMenu:
 
         for spec, callback in tutorials:
             menu.add.button(spec.display_name, callback)
+
+        for variable in variables:
+            menu.add.generic_widget(variable, configure_defaults=True)
+            variable.configureLayout(self._label_width, self._value_width, UI_COLUMN_GAP)
 
         content_height = menu.get_height(widget=True) + 2 * UI_PADDING
         self.body_full_height = max(UI_HEADER_HEIGHT, min(self.spec.max_height, content_height))
@@ -437,9 +519,14 @@ class UIMenu:
 
 
 class UIManager:
-    """Own the four menus, tutorials, inline editor, tooltip, and hit map."""
+    """Own the five menus, tutorials, inline editor, tooltip, and hit map."""
 
-    def __init__(self, store: ConfigStore, window_size: tuple[int, int]) -> None:
+    def __init__(
+            self,
+            store: ConfigStore,
+            window_size: tuple[int, int],
+            variables: list[Variable] | None = None,
+    ) -> None:
         """Create the UI overlay and build its surface."""
         from .specs import loadInteractiveConfigs, loadTutorials, UI_MENUS
 
@@ -492,11 +579,13 @@ class UIManager:
         for menu_spec in UI_MENUS:
             specs = [spec for spec in widget_specs if spec.menu == menu_spec.name]
             actions = tutorial_actions if menu_spec.name == "tutorials" else None
+            menu_variables = variables if menu_spec.name == "state" else None
             menu = UIMenu(
                 menu_spec,
                 store,
                 specs,
                 actions,
+                menu_variables,
             )
             self.menus[menu_spec.name] = menu
         self.field_arrow_bounds = self._readFieldArrowBounds()
@@ -843,7 +932,7 @@ class UIManager:
 
         for menu in self.menus.values():
             self.hit_map.add(menu.header_rect, 0, "menu-header", menu)
-            if menu.progress <= 0.0 or menu.body_rect.height <= 0:
+            if menu.progress <= 0.0 or menu.body_rect.width <= 0 or menu.body_rect.height <= 0:
                 continue
             self.hit_map.add(menu.body_rect, 0, "menu-body", menu)
             for tool in menu.ui_tools.values():

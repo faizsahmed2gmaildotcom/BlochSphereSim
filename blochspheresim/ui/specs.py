@@ -24,12 +24,14 @@ class SpecError(ValueError):
 
 @dataclass(frozen=True)
 class UIMenuSpec:
-    """Static geometry and naming for one corner menu."""
+    """Static geometry and naming for one anchored menu."""
 
     name: str
     display_name: str
     anchor: str
     max_height: int
+    layout: str = "panel"
+    expanded: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,14 @@ UI_MENUS: tuple[UIMenuSpec, ...] = (
     UIMenuSpec("engine", "Engine", "top-right", UI_MENU_MAX_HEIGHTS["engine"]),
     UIMenuSpec("controls", "Controls", "bottom-right", UI_MENU_MAX_HEIGHTS["controls"]),
     UIMenuSpec("tutorials", "Info", "bottom-left", UI_MENU_MAX_HEIGHTS["tutorials"]),
+    UIMenuSpec(
+        "state",
+        "State",
+        "right-middle",
+        UI_MENU_MAX_HEIGHTS["state"],
+        layout="dropdown",
+        expanded=True
+    ),
 )
 
 MENU_BY_NAME = {menu.name: menu for menu in UI_MENUS}
